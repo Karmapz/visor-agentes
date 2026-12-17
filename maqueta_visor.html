@@ -490,7 +490,10 @@ svg.i{width:12px;height:12px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .row>.lb{font-size:12px;letter-spacing:.12em;color:var(--ink-dim);text-transform:uppercase}
 .row.foco>.lb{color:var(--ink);text-shadow:0 0 6px color-mix(in srgb,var(--ink) 35%,transparent)}
 .row>.val{font-size:12px;color:var(--ink);letter-spacing:.04em;text-align:right;overflow-wrap:anywhere}
-.row>.val.ok{color:var(--work)} .row>.val .vacio{display:inline-block;width:150px;border-bottom:1px dotted var(--ink-faint);height:1em;vertical-align:-2px}
+.row>.val.ok{color:var(--work)}
+.row>a.val{text-underline-offset:3px}
+.row>a.val:hover,.row>a.val:focus-visible{color:var(--main)}
+.row>a.val:focus-visible{outline:1px solid currentColor;outline-offset:3px}
 .opts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 .opts button:not(.sw){all:unset;cursor:pointer;padding:4px 8px;border-radius:3px;font:500 12px/1.25 var(--mono);letter-spacing:.06em;color:var(--ink-dim);border:1px solid transparent}
 .opts button:not(.sw):hover{color:var(--ink);border-color:color-mix(in srgb,var(--main) 30%,transparent)}
@@ -686,9 +689,9 @@ svg.i{width:12px;height:12px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <section class="osd-pane" data-p="acerca" role="tabpanel" aria-label="Acerca de" hidden>
                 <div class="acerca"><b>VISOR</b><span>0.12 · maqueta</span></div>
                 
-                <div class="row"><span class="lb">Autor</span><span class="val "><span class="vacio" aria-label="sin rellenar"></span></span></div>
-                <div class="row"><span class="lb">Licencia</span><span class="val ">MIT</span></div>
-                <div class="row"><span class="lb">Repositorio</span><span class="val ">Próximamente</span></div>
+                <div class="row"><span class="lb">Autor</span><a class="val" href="https://github.com/Karmapz" target="_blank" rel="noopener noreferrer">Miguel Pérez (@Karmapz)</a></div>
+                <div class="row"><span class="lb">Licencia</span><a class="val" href="https://github.com/Karmapz/visor-agentes/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT</a></div>
+                <div class="row"><span class="lb">Repositorio</span><a class="val" href="https://github.com/Karmapz/visor-agentes" target="_blank" rel="noopener noreferrer">Karmapz/visor-agentes</a></div>
                 <div class="row"><span class="lb">Tipografías</span><span class="val ">Big Shoulders Stencil (Patric King) e IBM Plex Mono (IBM), licencia SIL Open Font</span></div>
                 
               </section>
@@ -1392,12 +1395,12 @@ function ayuda(r){osd.querySelectorAll(".row.foco").forEach(x=>x.classList.remov
 osd.querySelectorAll(".row[data-help]").forEach(r=>{r.dataset.tip=r.querySelector(".lb").textContent+"|"+r.dataset.help;});
 osd.addEventListener("focusin",e=>{const r=e.target.closest(".row");if(r)ayuda(r);});
 osd.addEventListener("pointerover",e=>{const r=e.target.closest(".row[data-help]");if(r)ayuda(r);});
-const filas=()=>[...osd.querySelectorAll(".osd-pane:not([hidden]) .row")].filter(r=>r.querySelector("button:not(:disabled),input"));
+const filas=()=>[...osd.querySelectorAll(".osd-pane:not([hidden]) .row")].filter(r=>r.querySelector("button:not(:disabled),input,a[href]"));
 const tabActiva=()=>tabs.find(t=>t.tabIndex===0);
-function enfoca(r){const b=r.querySelector("[aria-checked=true]")||r.querySelector("button:not(:disabled),input");if(b){b.focus();b.scrollIntoView({block:"nearest"});}}
+function enfoca(r){const b=r.querySelector("[aria-checked=true]")||r.querySelector("button:not(:disabled),input,a[href]");if(b){b.focus();b.scrollIntoView({block:"nearest"});}}
 osd.addEventListener("keydown",e=>{const k=e.key,enTabs=e.target.closest(".osd-tabs"),r=e.target.closest(".row");
   if(k==="Escape"){e.preventDefault();e.stopPropagation();cerrarMenu();return;}
-  if(k==="Tab"){const f=[...osd.querySelectorAll("button,input")].filter(x=>x.offsetParent&&!x.disabled&&x.tabIndex>=0);
+  if(k==="Tab"){const f=[...osd.querySelectorAll("button,input,a[href]")].filter(x=>x.offsetParent&&!x.disabled&&x.tabIndex>=0);
     if(e.shiftKey&&document.activeElement===f[0]){e.preventDefault();f[f.length-1].focus();}else if(!e.shiftKey&&document.activeElement===f[f.length-1]){e.preventDefault();f[0].focus();}return;}
   if(enTabs){const i=tabs.indexOf(e.target);
     if(k==="ArrowDown"||k==="ArrowUp"){e.preventDefault();const n=tabs[(i+(k==="ArrowDown"?1:tabs.length-1))%tabs.length];tabSel(n.dataset.p,true);n.focus();}
@@ -1411,7 +1414,7 @@ osd.addEventListener("keydown",e=>{const k=e.key,enTabs=e.target.closest(".osd-t
   const g=r.querySelector("[role=radiogroup]");
   if(g){const bs=[...g.querySelectorAll("button")],j=bs.findIndex(b=>b.getAttribute("aria-checked")==="true");
     if(dir<0&&j<=0){tabActiva().focus();return;}const n=bs[Math.max(0,Math.min(bs.length-1,j+dir))];n.click();n.focus();return;}
-  const bs=[...r.querySelectorAll("button:not(:disabled),input")],j=bs.indexOf(e.target);
+  const bs=[...r.querySelectorAll("button:not(:disabled),input,a[href]")],j=bs.indexOf(e.target);
   if(dir<0&&j<=0){tabActiva().focus();return;}const n=bs[Math.min(bs.length-1,j+dir)];if(n)n.focus();});
 function abrirMenu(){hideTip();pintaNotif();$("osdCh").textContent="CH 0"+channel;$("osdAvisos").textContent=calls.toLocaleString("es");
   osd.hidden=false;$("menu").setAttribute("aria-pressed",true);setTimeout(()=>tabActiva().focus(),30);}
