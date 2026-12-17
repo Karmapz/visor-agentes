@@ -1,0 +1,16 @@
+# Local recordings, credentials and generated data
+*.jsonl
+*.uso.json
+grabaciones*/
+grabadora/ejemplo/
+.visor/
+.claude/
+.env
+.env.*
+*.log
+*.zip
+*.bak
+*.pem
+*.key
+node_modules/
+TRASPASO.md

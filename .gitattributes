@@ -1,0 +1,3 @@
+# Preserve the exact historical snapshot across platforms.
+* -text
+*.woff2 binary
