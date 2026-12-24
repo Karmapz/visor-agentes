@@ -3,15 +3,21 @@
 // y emitir el resultado a la página por una conexión que se queda abierta. Sin dependencias.
 //
 //   node servidor.mjs                         en vivo: escucha los avisos en http://127.0.0.1:4747/hook
+//   node servidor.mjs --demo                  seis agentes ficticios · puerto 4876 · solo lectura
 //   node servidor.mjs --repetir archivo.jsonl repite una grabación como si ocurriera ahora
 //       [--velocidad 2] [--bucle] [--uso uso.json]
 //   Opciones: --port 4747   --dir grabaciones   --grabar (solo para pruebas: guarda cada aviso en un archivo por día)   --espera-permiso 60 (0: no responder permisos desde el Visor)   --abrir (abre la página como ventana propia; --pestana en el navegador de siempre)   --solo-con-pagina (se apaga al cerrar la ventana)
 //
 // A cada aviso responde 200 vacío, de inmediato. La única excepción es un permiso mientras miras el Visor:
 // se sostiene hasta que pulses Permitir o Denegar, o hasta que pase la espera; entonces la terminal pregunta como siempre.
-// Los avisos y las respuestas llevan la clave de ~/.visor/clave (ver clave.mjs); sin ella se rechazan.
+// Los avisos y las respuestas usan credenciales separadas.
 import http from "node:http";
+import { proteger, politicaPagina } from "./proteccion.mjs";
+import { publicar } from "./flujo.mjs";
+import { randomUUID, randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import fs from "node:fs";
+import { VERSION } from "./version.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,17 +29,61 @@ import { SeguidorUso } from "../motor/uso.mjs";
 import { leerClave, mismaClave } from "./clave.mjs";
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
-const tiene = (n) => process.argv.includes("--" + n);
-const arg = (n, d) => { const i = process.argv.indexOf("--" + n); return i > -1 ? process.argv[i + 1] : d; };
-const PUERTO = Number(arg("port", process.env.VISOR_PORT || 4747));
+// Un error como --repetir sin archivo no puede arrancar el modo en vivo.
+function errorInicio(mensaje) { console.error(mensaje); process.exit(2); }
+const conValor = new Set(["dir", "port", "repetir", "uso", "velocidad", "espera-permiso"]);
+const opciones = new Set(["demo", "bucle", "grabar", "sin-grabar", "actualizar-conexiones", "abrir", "pestana", "solo-con-pagina"]);
+const argumentos = new Map();
+for (let i = 2; i < process.argv.length; i++) {
+  const nombre = process.argv[i].match(/^--(.+)$/)?.[1];
+  if (!opciones.has(nombre) && !conValor.has(nombre)) errorInicio("Opción desconocida. Para una demostración usa --demo.");
+  if (argumentos.has(nombre)) errorInicio("Opción repetida: --" + nombre + ".");
+  const valor = conValor.has(nombre) ? process.argv[++i] : "1";
+  if (!valor || valor.startsWith("--")) errorInicio("Falta el valor de --" + nombre + ".");
+  argumentos.set(nombre, valor);
+}
+const tiene = n => argumentos.has(n);
+const arg = (n, d) => argumentos.get(n) ?? d;
+const DEMO = tiene("demo"), REPETIR = DEMO || tiene("repetir");
+const MODO = DEMO ? "demo" : REPETIR ? "repetición" : "en vivo";
+const INSTANCIA = randomUUID(); // identidad de la señal, no es una credencial
+if (DEMO && (tiene("repetir") || tiene("uso"))) errorInicio("Usa --demo o --repetir, no ambas.");
+if (REPETIR && (tiene("grabar") || tiene("actualizar-conexiones") || tiene("espera-permiso"))) {
+  errorInicio("La demo y la repetición son de solo lectura. Quita las opciones de uso en vivo.");
+}
+if (!REPETIR && (tiene("uso") || tiene("velocidad") || tiene("bucle"))) errorInicio("Falta --repetir o --demo.");
+const PUERTO = Number(arg("port", DEMO ? 4876 : process.env.VISOR_PORT || 4747));
 const DIR = path.resolve(arg("dir", process.env.VISOR_DIR || path.join(AQUI, "..", "grabaciones")));
-const REPETIR = arg("repetir", null), VEL = Number(arg("velocidad", 1)) || 1, GRABAR = tiene("grabar") && !tiene("sin-grabar") && !REPETIR;
-let ESPERA_PERMISO = Math.max(0, Math.min(120, Number(arg("espera-permiso", 60)) || 0)) * 1000;   // MENÚ › AVISOS › ESPERA la cambia
-const CLAVE = leerClave();
+const VEL = Number(arg("velocidad", 1)), GRABAR = tiene("grabar") && !tiene("sin-grabar") && !REPETIR;
+if (!Number.isInteger(PUERTO) || PUERTO < 1 || PUERTO > 65535) errorInicio("Puerto no válido.");
+if (!Number.isFinite(VEL) || VEL <= 0) errorInicio("Usa una velocidad positiva.");
+// No anunciar que se está repitiendo ni abrir una ventana si no hay datos legibles.
+async function prepararRepeticion() {
+  if (DEMO) return (await import("./simulacion.mjs")).simular();
+  const fuente=path.resolve(arg("repetir"));
+  const texto=fs.readFileSync(fuente,"utf8");
+  const regs=fuente.endsWith(".blink.ndjson") ? (await import("../proveedores/ndjson.mjs")).importar(texto) : leerLineas(texto);
+  const uso = tiene("uso") ? JSON.parse(fs.readFileSync(path.resolve(arg("uso")), "utf8")) : null;
+  return { regs, uso };
+}
+const muestra = REPETIR ? await prepararRepeticion().catch(() => errorInicio("No se pudo leer la demostración o su archivo de uso.")) : null;
+// Una opción explícita de arranque tiene prioridad sobre los ajustes
+// recordados por cualquier ventana, incluso tras una reconexión.
+const ESPERA_FIJA = tiene("espera-permiso");
+let ESPERA_PERMISO = Number(arg("espera-permiso", 60)) * 1000;
+if (!Number.isFinite(ESPERA_PERMISO) || ESPERA_PERMISO < 0 || ESPERA_PERMISO > 120000) errorInicio("La espera debe estar entre 0 y 120 segundos.");
+let esperaAjustada = false;
+// No crear una identidad local ni grabaciones si no hemos obtenido el puerto.
+let CLAVE;
+const CLAVE_PANTALLA = randomBytes(24).toString("hex");
 // Un canal por proyecto: el motor pregunta aquí de qué repositorio es cada carpeta.
-const nuevo = () => nuevoMotor({ raiz: raizProyecto });
+const nuevo = () => REPETIR ? nuevoMotor() : nuevoMotor({ raiz: raizProyecto });
 /** Lo que se manda a la página: las sesiones y, agrupadas, los canales. */
-function foto(E, t, extra) { const sesiones = vista(E, t); return { ahora: t, ...extra, sesiones, canales: canales(sesiones), interferencias: interferencias(E, t) }; }
+function foto(E, t, extra) {
+  const sesiones = vista(E, t);
+  const espera = REPETIR ? null : { segundos: ESPERA_PERMISO / 1000, fija: ESPERA_FIJA, ajustada: esperaAjustada };
+  return { ahora: t, modo: MODO, instancia: INSTANCIA, espera, ...extra, sesiones, canales: canales(sesiones), interferencias: interferencias(E, t) };
+}
 
 let E = nuevo(), avisos = 0, historial = [];
 
@@ -67,13 +117,13 @@ const clientes = new Set(), rutas = new Map();   // rutas: sesión → archivo d
 // ——— Emisión: una foto completa cada vez que algo cambia ———
 let pendiente = null;
 function emitir() { if (pendiente) return; pendiente = setTimeout(() => { pendiente = null; ahora(); }, 40); }
-function ahora() {
+function ahora(reloj = false) {
   if (!clientes.size) return;
-  let dato; try { dato = JSON.stringify(foto(E, Date.now())); } catch (e) { return console.error("no se pudo armar la foto:", e.message); }
-  for (const c of clientes) c.write(`data: ${dato}\n\n`);
+  try { publicar(clientes, foto(E, Date.now()), reloj); }
+  catch (e) { console.error("no se pudo armar la foto:", e.message); }
 }
-// El ánimo caduca y «sin noticias» aparece con el tiempo: mientras haya sesiones abiertas, una foto por segundo.
-setInterval(() => { if (clientes.size && E.orden.some((id) => E.sesiones[id].fin == null)) ahora(); }, 1000);
+// El ánimo caduca y «sin noticias» aparece con el tiempo: mientras haya sesiones abiertas, revisar una vez por segundo.
+setInterval(() => { if (clientes.size && E.orden.some((id) => E.sesiones[id].fin == null)) ahora(true); }, 1000);
 
 // ——— Tokens: se leen del archivo de conversación, nunca de los avisos. Solo lo nuevo de cada archivo ———
 const usoPendiente = new Map(), seguidores = new Map();
@@ -139,22 +189,98 @@ if (!REPETIR) setInterval(leerNombres, 5000);
 
 // ——— Permisos que se pueden responder desde el Visor ———
 // Solo se sostienen si alguna página del Visor está a la vista (la página lo dice cada 20 s y al cambiar de pestaña).
-const permisos = new Map(), presencia = new Map();
+const permisos = new Map(), presencia = new Map(), ventanas = new Map();
 // Con RESPONDER: NO en el menú, la página solo mira: no cuenta para sostener permisos.
-const hayQuienMire = () => { const t = Date.now(); for (const [k, v] of presencia) { if (t - v.t > 45000) presencia.delete(k); else if (v.visible && v.responder) return true; } return false; };
-function sostener(reg, res) {
-  const p = reg.payload, id = Math.random().toString(36).slice(2, 10), s = E.sesiones[p.session_id];
-  const preg = p.tool_name === "AskUserQuestion";
-  const n = s && [...s.necesita].reverse().find((x) => !x.pid && (preg ? x.tipo === "ask" && x.unica : x.tipo === "perm")); if (!n) return false;
-  n.pid = id;
-  const per = { id, res, sid: p.session_id, n, payload: p, timer: setTimeout(() => soltar(id, null), ESPERA_PERMISO) };
+function hayQuienMire(pagina, tipo) {
+  const t = Date.now();
+  for (const [k, v] of presencia) {
+    if (t - v.t > 45000) presencia.delete(k);
+    else if ((pagina === undefined || k === pagina) && v.visible && v.responder && (tipo !== "ask" || !v.privado)) return true;
+  }
+  return false;
+}
+function soltarSiAusente() {
+  for (const [id, per] of permisos) if (!hayQuienMire(undefined, per.n.tipo)) soltar(id, null);
+}
+setInterval(soltarSiAusente, 1000).unref();
+
+// Cada preaviso real del turno admite a lo sumo una solicitud de permiso.
+// La referencia vive tanto como su operación; un PID no se reutiliza.
+const disponibles = new WeakSet();
+const cambioDeTurno = new Set(["UserPromptSubmit", "SessionStart", "SessionEnd", "Stop", "StopFailure"]);
+function tomarLlamada(p) {
+  const s = E.sesiones[p.session_id], agente = p.agent_id || "L";
+  if (!s || s.fin != null || !Object.hasOwn(s.agentes, agente)) return null;
+  const coincide = Object.values(s.agentes[agente].abiertas).filter((op) =>
+    op.tuid && (!p.tool_use_id || op.tuid === p.tool_use_id) &&
+    op.herr === p.tool_name && op.firma && isDeepStrictEqual(JSON.parse(op.firma), p.tool_input ?? {}));
+  if (coincide.length !== 1 || !disponibles.delete(coincide[0])) return null;
+  return coincide[0];
+}
+// Si no hay correlación inequívoca con una herramienta abierta, conserva
+// el control la terminal. No basta con escoger la última petición del hilo.
+function necesidadDe(p, op) {
+  const s = E.sesiones[p.session_id], agente = p.agent_id || "L";
+  if (!s || s.fin != null || !s.agentes[agente]) return null;
+  const esPregunta = p.tool_name === "AskUserQuestion";
+  const candidatas = s.necesita.filter((n) => {
+    if (n.pid || n.agente !== agente || n.tuid !== op.tuid) return false;
+    if (esPregunta ? n.tipo !== "ask" || !n.unica || !n.opciones?.length : n.tipo !== "perm") return false;
+    if (esPregunta && (!n.pregunta || n.opciones.some((o) => typeof o !== "string" || !o.trim()) ||
+        new Set(n.opciones).size !== n.opciones.length)) return false;
+    return s.agentes[agente].abiertas[n.tuid] === op;
+  });
+  return candidatas.length === 1 ? candidatas[0] : null;
+}
+// La tarjeta de trabajo es un resumen; una decisión exige ver la entrada
+// completa. No ofrecer botones si el contenido es excesivo o ambiguo.
+function paraDecidir(p, n) {
+  const entrada = p.tool_input, nombre = p.tool_name;
+  if (!entrada || typeof entrada !== "object" || Array.isArray(entrada)) return null;
+  if (typeof nombre !== "string" || !nombre.trim()) return null;
+  const campos = Object.keys(entrada);
+  if (campos.length === 0 || JSON.stringify(entrada).length > 2048) return null;
+  const mensaje = texto => typeof texto === "string" && texto.trim();
+  if (n.tipo === "ask") {
+    if (!mensaje(n.pregunta) || n.opciones.some(o => o.trim() !== o || /[\r\n\t]/.test(o))) return null;
+    const opciones = entrada.questions[0].options;
+    if (opciones.some(o => o.description != null && typeof o.description !== "string")) return null;
+    const detalles = opciones.map((o, i) => o.description ? n.opciones[i] + ": " + o.description : "");
+    return [n.pregunta, ...detalles].filter(Boolean).join("\n");
+  }
+  // Si hay parámetros adicionales, no ocultarlos detrás de un comando
+  // o nombre de archivo. Mostrar el objeto completo en ese caso.
+  const campo = nombre === "Read" ? "file_path" : nombre === "Bash" ? "command" : null;
+  if (campo && !mensaje(entrada[campo])) return null;
+  return nombre + " · " + (campo && campos.length === 1 ? entrada[campo] : JSON.stringify(entrada));
+}
+function sostener(reg, res, op) {
+  const p = reg.payload, id = randomUUID(), n = necesidadDe(p, op);
+  const detalle = n && paraDecidir(p, n);
+  if (!detalle || !hayQuienMire(undefined, n.tipo)) return false;
+  n.pid = id; n.detalle = detalle;
+  n.operacion = ({Read:"Lectura", Edit:"Edición", Write:"Escritura", Bash:"Comando"})[p.tool_name] || "Herramienta";
+  const per = { id, res, sid: p.session_id, n, op, payload: p, vence: Date.now() + ESPERA_PERMISO,
+    timer: setTimeout(() => { n.vencida = true; soltar(id, null); }, ESPERA_PERMISO) };
   permisos.set(id, per); res.on("close", () => { if (permisos.has(id)) soltar(id, null, true); });
   emitir(); return true;
+}
+function sigueAbierta(per) {
+  const s = E.sesiones[per.sid];
+  return per.n.pid === per.id && s?.necesita.includes(per.n) &&
+    s.agentes[per.n.agente]?.abiertas[per.n.tuid] === per.op;
+}
+function decisionValida(per, d) {
+  if (!per || !sigueAbierta(per) || Date.now() >= per.vence || per.res.destroyed) return false;
+  if (per.n.tipo === "ask") {
+    return d.decision === "answer" && typeof d.opcion === "string" && per.n.opciones.includes(d.opcion);
+  }
+  return per.n.tipo === "perm" && d.opcion === undefined && (d.decision === "allow" || d.decision === "deny");
 }
 /** decision: "allow", "deny", "answer" (con la opción elegida) o null (sin respuesta: la terminal pregunta como siempre). */
 function soltar(id, decision, cerrada, opcion) {
   const per = permisos.get(id); if (!per) return false;
-  permisos.delete(id); clearTimeout(per.timer); delete per.n.pid;
+  permisos.delete(id); clearTimeout(per.timer); delete per.n.pid; delete per.n.detalle;
   if (!cerrada) {
     if (!decision) { per.res.writeHead(200); per.res.end(); }
     else { per.res.writeHead(200, { "content-type": "application/json" });
@@ -177,14 +303,28 @@ function recibir(reg) {
   const p = reg.payload;
   guardar(reg);
   try { aplicar(E, reg); } catch (e) { console.error("el motor no entendió un aviso:", p?.hook_event_name, e.message); }
+  const sesion = E.sesiones[p?.session_id], cambio = cambioDeTurno.has(p?.hook_event_name);
+  if (sesion && cambio) {
+    for (const a of Object.values(sesion.agentes)) for (const op of Object.values(a.abiertas)) disponibles.delete(op);
+  }
+  if (!REPETIR && p?.hook_event_name === "PreToolUse" && p.tool_use_id) {
+    const op = sesion?.agentes[p.agent_id || "L"]?.abiertas?.[p.tool_use_id];
+    if (op?.tuid === p.tool_use_id) disponibles.add(op);
+  }
+  // Un cierre, una cancelación o un resultado de la terminal invalida la
+  // decisión que estuviera en pantalla. Liberar la petición, no contestarla.
+  for (const per of permisos.values()) {
+    if (per.sid === p?.session_id && (cambio || !sigueAbierta(per))) soltar(per.id, null);
+  }
   if (p?.session_id && typeof p.transcript_path === "string" && p.transcript_path.endsWith(".jsonl") && !REPETIR) { rutas.set(p.session_id, p.transcript_path); programarTokens(p.session_id); }
   emitir();
 }
 
-// ——— Canales: qué está conectado. Las conexiones de una versión anterior se ponen al día al arrancar ———
+// ——— Canales de ESTA copia. Actualizar instalaciones anteriores exige una acción explícita. ———
 function listaCanales() {
+  if (REPETIR) return { todas: false, carpetas: [] };
   const o = { puerto: PUERTO, clave: CLAVE }, todas = estado(ARCHIVO_TODAS, o);
-  return { todas: todas.conectada, carpetas: carpetasConocidas().map((x) => ({ carpeta: x.carpeta, ver: corta(x.carpeta), conectada: estado(archivoDe(x.carpeta), o).conectada })) };
+  return { todas: todas.alDia, carpetas: carpetasConocidas().map((x) => ({ carpeta: x.carpeta, ver: corta(x.carpeta), conectada: estado(archivoDe(x.carpeta), o).alDia })) };
 }
 // Tu carpeta personal se escribe «~» para que se lea el final de la ruta, que es lo que distingue cada proyecto
 const CASA = os.homedir();
@@ -222,20 +362,30 @@ function avisarSinClave() { if (Date.now() - sinClaveDicho < 60000) return; sinC
 // lo que hacen tus agentes con el truco de cambiar su dirección por la tuya («DNS rebinding»).
 const ANFITRIONES = new Set([`127.0.0.1:${PUERTO}`, `localhost:${PUERTO}`, `[::1]:${PUERTO}`]);
 const servidor = http.createServer((req, res) => {
-  if (!ANFITRIONES.has(String(req.headers.host).toLowerCase())) { res.writeHead(403); return res.end(); }
-  const url = new URL(req.url, "http://x");
+  const url = proteger(req, res, ANFITRIONES);
+  if (!url) return;
+  // Ni siquiera una pestaña antigua en el mismo puerto puede actuar en modo de lectura.
+  if (REPETIR && req.method === "POST") {
+    res.writeHead(409, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ error: "Solo lectura." }));
+  }
   if (req.method === "POST" && url.pathname === "/hook") {
     if (!mismaClave(url.searchParams.get("k"), CLAVE)) { avisarSinClave(); res.writeHead(403); return res.end(); }
+    req.setEncoding("utf8");
     let cuerpo = "", demasiado = false;
     req.on("data", (c) => { cuerpo += c; if (cuerpo.length > 8e6) { demasiado = true; req.destroy(); } });
     req.on("end", () => {
       let payload; try { payload = JSON.parse(cuerpo); } catch {}
-      const reg = !demasiado && payload && typeof payload === "object" && !Array.isArray(payload) ? { ts: new Date().toISOString(), via: url.searchParams.get("via") || "http", payload } : null;
-      const sostenible = reg && !REPETIR && ESPERA_PERMISO > 0 && payload.hook_event_name === "PermissionRequest" && hayQuienMire();
+      const reg = !demasiado && payload && typeof payload === "object" && !Array.isArray(payload) ? { ts: new Date().toISOString(), via: "http", payload } : null;
+      if (reg && (payload.codex_observado || payload.hook_event_name === "CodexPermissionClosed")) {
+        res.writeHead(400); res.end(); return;
+      }
+      const op = reg && payload.hook_event_name === "PermissionRequest" && tomarLlamada(payload);
+      const sostenible = op && ESPERA_PERMISO > 0 && hayQuienMire();
       if (!sostenible) { res.writeHead(200); res.end(); }   // primero se responde; Claude Code no espera al Visor
       if (!reg) return;
       recibir(reg);
-      if (sostenible && !sostener(reg, res)) { res.writeHead(200); res.end(); }
+      if (sostenible && !sostener(reg, res, op)) { res.writeHead(200); res.end(); }
     });
     req.on("error", () => {});
     return;
@@ -243,19 +393,35 @@ const servidor = http.createServer((req, res) => {
   // Respuestas de la página: Permitir o Denegar un permiso, y si la página está a la vista. Siempre con la clave.
   // MENÚ › CANALES y ajustes que la página manda al servidor. Siempre con la clave
   if (url.pathname === "/canales" || url.pathname === "/ajustes") {
-    if (!mismaClave(req.headers["x-visor-clave"], CLAVE)) { res.writeHead(403); return res.end(); }
+    if (!mismaClave(req.headers["x-visor-clave"], CLAVE_PANTALLA)) { res.writeHead(403); return res.end(); }
     const json = (cod, o) => { res.writeHead(cod, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(o)); };
     if (req.method === "GET" && url.pathname === "/canales") return json(200, listaCanales());
     if (req.method !== "POST") { res.writeHead(405); return res.end(); }
+    req.setEncoding("utf8");
     let cuerpo = ""; req.on("data", (c) => { cuerpo += c; if (cuerpo.length > 8192) req.destroy(); });
     req.on("end", () => {
       let d = {}; try { d = JSON.parse(cuerpo) || {}; } catch {}
       if (url.pathname === "/ajustes") {
-        if (d.espera != null && !REPETIR) ESPERA_PERMISO = Math.max(0, Math.min(120, Number(d.espera) || 0)) * 1000;
+        if (!Number.isFinite(d.espera) || d.espera < 0 || d.espera > 120) {
+          return json(400, { error: "La espera debe estar entre 0 y 120 segundos." });
+        }
+        // La primera preferencia guardada puede inicializar el servidor.
+        // Abrir o reconectar otra ventana no debe pisar un ajuste vigente.
+        if (!ESPERA_FIJA && !(d.inicial === true && esperaAjustada)) {
+          ESPERA_PERMISO = d.espera * 1000;
+          esperaAjustada = true;
+          if (ESPERA_PERMISO === 0) for (const id of permisos.keys()) soltar(id, null);
+          emitir();
+        }
         return json(200, { espera: ESPERA_PERMISO / 1000 });
       }
-      // Solo se tocan los ajustes generales o los de una carpeta donde ya has usado Claude Code: nunca una ruta cualquiera
-      const archivo = d.todas ? ARCHIVO_TODAS : carpetasConocidas(200).some((x) => x.carpeta === d.carpeta) ? archivoDe(d.carpeta) : null;
+      if (d.accion !== "conectar" && d.accion !== "quitar") return json(400, { error: "Acción no válida." });
+      // Nunca interpretar una petición incompleta como consentimiento
+      // global. Se exige un único ámbito y una carpeta ya conocida.
+      const global = d.todas === true && d.carpeta === undefined;
+      const proyecto = d.todas === undefined && typeof d.carpeta === "string" &&
+        carpetasConocidas(200).some((x) => x.carpeta === d.carpeta);
+      const archivo = global ? ARCHIVO_TODAS : proyecto ? archivoDe(d.carpeta) : null;
       if (!archivo) return json(400, { error: "carpeta desconocida" });
       try { if (d.accion === "quitar") quitar(archivo); else conectar(archivo, { puerto: PUERTO, clave: CLAVE }); }
       catch (e) { return json(409, { error: e.message }); }
@@ -266,23 +432,43 @@ const servidor = http.createServer((req, res) => {
     return;
   }
   if (req.method === "POST" && (url.pathname === "/responder" || url.pathname === "/presencia")) {
-    if (!mismaClave(req.headers["x-visor-clave"], CLAVE)) { res.writeHead(403); return res.end(); }
+    if (!mismaClave(req.headers["x-visor-clave"], CLAVE_PANTALLA)) { res.writeHead(403); return res.end(); }
+    req.setEncoding("utf8");
     let cuerpo = ""; req.on("data", (c) => { cuerpo += c; if (cuerpo.length > 4096) req.destroy(); });
     req.on("end", () => {
       let d = {}; try { d = JSON.parse(cuerpo) || {}; } catch {}
-      if (url.pathname === "/presencia") { presencia.set(String(d.pagina || "?").slice(0, 40), { visible: !!d.visible, responder: d.responder !== false, t: Date.now() }); res.writeHead(204); return res.end(); }
-      const per = permisos.get(String(d.id || "")), opcion = String(d.opcion ?? "");
-      const valida = d.decision === "allow" || d.decision === "deny" || (d.decision === "answer" && per?.n.tipo === "ask" && per.n.opciones.includes(opcion));
-      const hecho = valida && soltar(String(d.id || ""), d.decision, false, opcion);
-      res.writeHead(hecho ? 200 : 409, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: !!hecho }));
+      if (url.pathname === "/presencia") {
+        if (typeof d.pagina !== "string" || !d.pagina || d.pagina.length > 40) { res.writeHead(400); return res.end(); }
+        // Un latido tardío no debe revivir una pestaña que perdió su señal.
+        if (!ventanas.has(d.pagina)) { res.writeHead(409); return res.end(); }
+        presencia.set(d.pagina, { visible: d.visible === true, responder: d.responder === true, privado: d.privado === true, t: Date.now() });
+        soltarSiAusente();
+        res.writeHead(204); return res.end();
+      }
+      const per = permisos.get(d.id);
+      // La presencia visible de otra ventana no autoriza esta respuesta.
+      const hecho = typeof d.pagina === "string" && hayQuienMire(d.pagina, per?.n.tipo) &&
+        decisionValida(per, d) && soltar(d.id, d.decision, false, d.opcion);
+      res.writeHead(hecho ? 200 : 409, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: !!hecho, id: hecho ? d.id : undefined }));
     });
     req.on("error", () => {});
     return;
   }
   if (req.method === "GET" && url.pathname === "/eventos") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
-    res.write("retry: 1500\n\n"); clientes.add(res); ultimaPagina = Date.now(); req.on("close", () => { clientes.delete(res); ultimaPagina = Date.now(); });
-    res.write(`data: ${JSON.stringify(foto(E, Date.now()))}\n\n`);
+    res.write("retry: 1500\n\n");
+    clientes.add(res); ultimaPagina = Date.now();
+    const pagina = url.searchParams.get("pagina");
+    if (!REPETIR && pagina && pagina.length <= 40) ventanas.set(pagina, res);
+    res.on("close", () => {
+      clientes.delete(res); ultimaPagina = Date.now();
+      // Si ya reconectó, el cierre de la conexión vieja no invalida la nueva.
+      if (ventanas.get(pagina) !== res) return;
+      ventanas.delete(pagina); presencia.delete(pagina);
+      soltarSiAusente();
+    });
+    res.reanudar = () => publicar([res], foto(E, Date.now()));
+    res.reanudar();
     return;
   }
   if (req.method === "GET" && url.pathname === "/foto") {
@@ -290,25 +476,54 @@ const servidor = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     return res.end(JSON.stringify(Number.isFinite(t) ? fotoEn(t) : foto(E, Date.now())));
   }
-  if (req.method === "GET" && url.pathname === "/salud") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ ok: true, avisos, sesiones: E.orden.length, canales: E.ordenProyectos.length, permisos: permisos.size, modo: REPETIR ? "repetición" : "en vivo" })); }
-  if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/pagina.html")) return servir(res, "pagina.html", (t) => t.replace('<meta name="visor-clave" content="">', `<meta name="visor-clave" content="${CLAVE}">`));
+  if (req.method === "GET" && url.pathname === "/salud") {
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    return res.end(JSON.stringify({
+      servicio: "visor", version: VERSION, ok: true, avisos, sesiones: E.orden.length,
+      canales: E.ordenProyectos.length, permisos: permisos.size,
+      modo: MODO, grabando: GRABAR,
+    }));
+  }
+  if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/pagina.html")) {
+    const nonce = politicaPagina(res);
+    return servir(res, "pagina.html", (t) =>
+    t.replace('data-modo=""', `data-modo="${MODO}" data-instancia="${INSTANCIA}"`).replace('<meta name="visor-clave" content="">', `<meta name="visor-clave" content="${CLAVE_PANTALLA}">`).replace("<script>", `<script nonce="${nonce}">`));
+  }
   if (req.method === "GET" && url.pathname === "/vivo.js") return servir(res, "vivo.js");
   if (req.method === "GET" && /^\/fuentes\/[a-z0-9-]+\.woff2$/.test(url.pathname)) return servir(res, url.pathname.slice(1));
   res.writeHead(404); res.end();
 });
+// Es una comprobación de compatibilidad, no autenticación. Un HTTP 200
+// por sí solo no identifica la aplicación ni su modo de uso.
+async function sePuedeReutilizar() {
+  if (REPETIR || GRABAR || ESPERA_FIJA || tiene("actualizar-conexiones")) return false;
+  try {
+    const r = await fetch("http://127.0.0.1:" + PUERTO + "/salud", {
+      redirect: "error", signal: AbortSignal.timeout(1500),
+    });
+    if (!r.ok || !r.headers.get("content-type")?.startsWith("application/json")) return false;
+    const d = await r.json();
+    return d?.servicio === "visor" && d.version === VERSION && d.ok === true && d.modo === "en vivo" && d.grabando === false;
+  } catch { return false; }
+}
 servidor.on("error", async (e) => {
   if (e.code === "EADDRINUSE") {
-    // Si ya hay un Visor en ese puerto, se abre su página en vez de fallar
-    try { const r = await fetch(`http://127.0.0.1:${PUERTO}/salud`, { signal: AbortSignal.timeout(1500) }); if (r.ok) { console.log(`El Visor ya está en marcha en http://127.0.0.1:${PUERTO}`); if (tiene("abrir")) abrirPagina(() => process.exit(0)); else process.exit(0); return; } } catch {}
-    console.error(`El puerto ${PUERTO} está ocupado por otro programa. Prueba con --port 4750.`);
+    if (await sePuedeReutilizar()) {
+      console.log(`El Visor ya está en marcha en http://127.0.0.1:${PUERTO}`);
+      if (tiene("abrir")) abrirPagina(() => process.exit(0));
+      else process.exit(0);
+      return;
+    }
+    console.error(`El puerto ${PUERTO} está ocupado. No se abrió otra aplicación o modo del Visor. Prueba con --port ${PUERTO === 4750 ? 4751 : 4750}.`);
   } else console.error(e.message);
   process.exit(1);
 });
 
 // ——— Repetición: una grabación emitida con sus pausas, como si pasara ahora ———
 async function repetir() {
-  const regs = leerLineas(fs.readFileSync(path.resolve(REPETIR), "utf8")), usoRuta = arg("uso", null);
-  const uso = usoRuta ? JSON.parse(fs.readFileSync(path.resolve(usoRuta), "utf8")) : null, espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  const { regs, uso } = muestra;
+  const espera = (ms) => new Promise(r => setTimeout(r, ms));
+  const bucle = DEMO || tiene("bucle");
   do {
     E = nuevo(); historial = []; emitir(); await espera(1200);
     let antes = null;
@@ -320,15 +535,18 @@ async function repetir() {
       if (uso) { const sid = r.payload?.session_id; for (const aid in uso[sid] ?? {}) aplicarUso(E, sid, aid, uso[sid][aid]); }
     }
     console.log("Repetición terminada.");
-    if (tiene("bucle")) await espera(8000);
-  } while (tiene("bucle"));
+    if (bucle) await espera(8000 / VEL);
+  } while (bucle);
 }
 
-if (GRABAR) fs.mkdirSync(DIR, { recursive: true });
 servidor.listen(PUERTO, "127.0.0.1", () => {
-  console.log(`Visor en http://127.0.0.1:${PUERTO}   (${REPETIR ? "repitiendo " + path.basename(REPETIR) : (GRABAR ? "en vivo; graba en " + DIR : "en vivo, sin grabar")})`);
+  // Se ejecuta antes de atender la primera solicitud. Una repetición solo
+  // utiliza una clave efímera y nunca lee la instalación en vivo.
+  CLAVE = REPETIR ? randomBytes(24).toString("hex") : leerClave();
+  if (GRABAR) fs.mkdirSync(DIR, { recursive: true });
+  console.log(`Visor en http://127.0.0.1:${PUERTO}   (${DEMO ? "demo de solo lectura" : REPETIR ? "repitiendo " + path.basename(arg("repetir")) : (GRABAR ? "en vivo; graba en " + DIR : "en vivo, sin grabar")})`);
   if (REPETIR) repetir().catch((e) => console.error("no se pudo repetir:", e.message));
-  ponerAlDia();
+  if (tiene("actualizar-conexiones")) ponerAlDia();
   const c = listaCanales(); if (!REPETIR && !c.todas && !c.carpetas.some((x) => x.conectada)) console.log("Aún no hay nada conectado: en la página, MENÚ › CANALES › CONECTAR TODO.");
   if (tiene("abrir")) abrirPagina();
 });

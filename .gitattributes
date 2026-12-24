@@ -1,3 +1,5 @@
 # Preserve the exact historical snapshot across platforms.
 * -text
 *.woff2 binary
+# Windows command scripts retain their CRLF line endings.
+*.cmd whitespace=cr-at-eol

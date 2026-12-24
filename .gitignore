@@ -14,3 +14,8 @@ grabadora/ejemplo/
 *.key
 node_modules/
 TRASPASO.md
+__pycache__/
+*.pyc
+resultados/
+*.blink.ndjson
+BlinkDeck-Demo.html

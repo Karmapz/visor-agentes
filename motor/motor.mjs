@@ -26,7 +26,7 @@ const FALLO = {
   server_error: "error del servidor", max_output_tokens: "respuesta demasiado larga", cloud_credential_error: "credenciales de nube", unknown: "error desconocido",
 };
 
-const CONOCIDOS = new Set(["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PermissionDenied", "PostToolUse", "PostToolUseFailure",
+const CONOCIDOS = new Set(["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "CodexPermissionClosed", "PermissionDenied", "PostToolUse", "PostToolUseFailure",
   "PostToolBatch", "Notification", "MessageDisplay", "SubagentStart", "SubagentStop", "TaskCreated", "TaskCompleted", "Stop", "StopFailure", "TeammateIdle",
   "PreCompact", "PostCompact", "Elicitation", "ElicitationResult", "SessionEnd"]);
 const ms = (t) => (typeof t === "number" ? t : Date.parse(t));
@@ -179,14 +179,18 @@ export function interferencias(E, ahora) {
 
 /** Un permiso que quedó sin cierre (por ejemplo, denegado en la terminal) se cierra cuando ese agente sigue con otra cosa. */
 function cerrarPermisosSueltos(s, a, t, tuidNuevo) {
-  for (const n of s.necesita.filter((x) => x.agente === a.id && x.tipo === "perm" && x.tuid !== tuidNuevo)) {
+  // Un segundo aviso de herramienta no termina las solicitudes paralelas
+  // que el servidor todavía sostiene. Al parar el agente sí se cierran.
+  const suelto = x => x.agente === a.id && x.tipo === "perm" &&
+    x.tuid !== tuidNuevo && (tuidNuevo === null || (!x.pid && !x.codex_observado));
+  for (const n of s.necesita.filter(suelto)) {
     if (n.tuid && a.abiertas[n.tuid]) {
       const o = a.abiertas[n.tuid]; delete a.abiertas[n.tuid];
       const tr = s.traza.find((x) => x.tuid === n.tuid); if (tr) { tr.estado = "err"; tr.resultado = "sin permiso"; }
       anotar(a, t, "x", "sin permiso · " + o.texto, false);
     }
   }
-  quitarNecesidad(s, (x) => x.agente === a.id && x.tipo === "perm" && x.tuid !== tuidNuevo);
+  quitarNecesidad(s, suelto);
 }
 function resumen(herr, r) {
   if (r == null || typeof r !== "object") return "";
@@ -242,23 +246,47 @@ export function aplicar(E, reg) {
       a.parado = null; a.hablando = false; a.animo = null;
       if (!menor) a.acciones++;
       if (st === "wait") s.lanzamientos.push({ tuid: p.tool_use_id, lanzador: a.id, descripcion: ent.description ?? "", tipo: ent.subagent_type ?? "", fondo: !!ent.run_in_background, agente: null });
-      if (st === "ask") s.necesita.push({ agente: a.id, tipo: "ask", texto, opciones: (ent.questions?.[0]?.options ?? []).map((o) => o.label ?? o), desde: t, tuid: p.tool_use_id,
-        // Una sola pregunta de una sola respuesta: se puede contestar desde el Visor
-        unica: Array.isArray(ent.questions) && ent.questions.length === 1 && !ent.questions[0].multiSelect, pregunta: ent.questions?.[0]?.question ?? "" });
+      if (st === "ask") {
+        const preguntas = ent.questions, q = preguntas?.[0];
+        s.necesita.push({ agente: a.id, tipo: "ask", texto, desde: t, tuid: p.tool_use_id,
+          opciones: Array.isArray(q?.options) ? q.options.map(o => o?.label ?? o) : [],
+          unica: Array.isArray(preguntas) && preguntas.length === 1 && !q?.multiSelect,
+          pregunta: q?.question ?? "" });
+      }
       if (EDITA.has(p.tool_name)) tocar(E, s, a, p, t);
       if (!menor) { anotar(a, t, st === "wait" ? "fork" : st === "ask" ? "q" : st, texto, false, n); s.traza.push({ t, agente: a.id, tipo: "herramienta", herr: p.tool_name, texto, estado: st === "ask" ? "wait" : "run", resultado: "", tuid: p.tool_use_id }); }
       break;
     }
 
     case "PermissionRequest": {
+      // Esta rama solo se usó con fixtures locales; no la expongas a /hook.
+      if (reg.via === "codex-app-server" && p.codex_observado === true && typeof p.tool_use_id === "string" && p.tool_use_id.startsWith("codex-permiso-")) {
+        if (!s.necesita.some(x => x.agente === a.id && x.tuid === p.tool_use_id)) {
+          const texto = corta(p.tool_name, 120);
+          s.necesita.push({ agente: a.id, tipo: "perm", texto, desde: t, tuid: p.tool_use_id, codex_observado: true });
+          anotar(a, t, "lock", texto, false, n);
+        }
+        break;
+      }
       // Una pregunta también pasa por aquí (grabado el 2026-11-11), pero ya está en la cola como pregunta: no se duplica como permiso.
       if (p.tool_name === "AskUserQuestion" && s.necesita.some((x) => x.agente === a.id && x.tipo === "ask")) break;
       const firma = JSON.stringify(ent), ab = Object.values(a.abiertas).filter((o) => o.herr === p.tool_name);
-      const o = ab.find((x) => x.firma === firma) ?? ab[ab.length - 1];
+      const o = p.tool_use_id ? ab.find((x) => x.tuid === p.tool_use_id) :
+        (ab.find((x) => x.firma === firma) ?? ab[ab.length - 1]);
+      if (o && s.necesita.some((x) => x.agente === a.id && x.tipo === "perm" && x.tuid === o.tuid)) break;
       const texto = clasificar(p.tool_name, ent)[1] || p.tool_name;
       s.necesita.push({ agente: a.id, tipo: "perm", texto, desde: t, tuid: o?.tuid ?? null });
       const tr = o && s.traza.find((x) => x.tuid === o.tuid); if (tr) { tr.estado = "wait"; tr.resultado = "espera tu permiso"; }
       anotar(a, t, "lock", texto, false, n);
+      break;
+    }
+
+    case "CodexPermissionClosed": {
+      if (reg.via !== "codex-app-server") break;
+      const visto = s.necesita.some(x => x.codex_observado && x.agente === a.id && x.tuid === p.tool_use_id);
+      if (!visto) break;
+      quitarNecesidad(s, x => x.codex_observado && x.agente === a.id && x.tuid === p.tool_use_id);
+      anotar(a, t, "caret", "fin de espera; resultado no observado", false, n);
       break;
     }
 

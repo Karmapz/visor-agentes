@@ -18,7 +18,8 @@ const salir = (m, cod = 1) => { console.log(m); process.exit(cod); };
 const carpeta = args.find((a, i) => !a.startsWith("--") && args[i - 1] !== "--port");
 if (!tiene("todas") && !carpeta) salir("Dime qué carpeta conectar. Ejemplo:  node visor/conectar.mjs C:\\Proyectos\\pruebas\nO usa --todas para todas tus sesiones.");
 if (carpeta && !fs.existsSync(carpeta)) salir(`No encuentro la carpeta ${carpeta}.`);
-const archivo = tiene("todas") ? ARCHIVO_TODAS : archivoDe(carpeta), CLAVE = leerClave();
+const archivo = tiene("todas") ? ARCHIVO_TODAS : archivoDe(carpeta);
+const CLAVE = leerClave({ crear: !tiene("estado") && !tiene("quitar") });
 
 try {
   if (tiene("estado")) {

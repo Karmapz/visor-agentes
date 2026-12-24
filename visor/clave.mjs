@@ -7,12 +7,24 @@ import path from "node:path";
 import crypto from "node:crypto";
 
 export const ARCHIVO_CLAVE = path.join(os.homedir(), ".visor", "clave");
-export function leerClave() {
+export function leerClave({ crear = true } = {}) {
   if (process.env.VISOR_CLAVE) return process.env.VISOR_CLAVE;
-  try { const k = fs.readFileSync(ARCHIVO_CLAVE, "utf8").trim(); if (/^[0-9a-f]{32,}$/.test(k)) return k; } catch {}
+  const dir = path.dirname(ARCHIVO_CLAVE);
+  const carpeta = fs.lstatSync(dir, { throwIfNoEntry: false });
+  const archivo = fs.lstatSync(ARCHIVO_CLAVE, { throwIfNoEntry: false });
+  if (carpeta && !carpeta.isDirectory()) throw new Error("La carpeta local del Visor no es un directorio normal.");
+  if (archivo) {
+    if (archivo.isFile() && archivo.nlink === 1) {
+      const k = fs.readFileSync(ARCHIVO_CLAVE, "utf8").trim();
+      if (/^[0-9a-f]{32,}$/.test(k)) return k;
+    }
+    if (!crear) return "";
+    throw new Error("Clave local no válida. Se conserva el archivo: revisa ~/.visor/clave antes de continuar.");
+  }
+  if (!crear) return "";
   const k = crypto.randomBytes(24).toString("hex");
-  fs.mkdirSync(path.dirname(ARCHIVO_CLAVE), { recursive: true });
-  fs.writeFileSync(ARCHIVO_CLAVE, k + "\n", { mode: 0o600 });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(ARCHIVO_CLAVE, k + "\n", { mode: 0o600, flag: "wx" });
   return k;
 }
 /** Compara sin dar pistas por el tiempo que tarda. */

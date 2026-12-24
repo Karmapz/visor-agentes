@@ -3,6 +3,7 @@
 // La maqueta es la fuente del diseño. Aquí solo se le quita la sesión de demostración y se le pone vivo.js,
 // que la alimenta con las fotos del servidor. Si cambia la maqueta, se vuelve a ejecutar.
 import fs from "node:fs";
+import { VERSION, ROTULO } from "./version.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,13 +17,14 @@ function cambiar(nombre, de, a) {
 }
 // La maqueta es un fragmento (sin <html> ni <head>): se completa como documento. La clave la pone el servidor al servir la página
 cambiar("título", /<title>[^<]*<\/title>\n/, "");
-h = '<!doctype html>\n<html lang="es">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<meta name="visor-clave" content="">\n<title>Visor</title>\n' + h;
+h = '<!doctype html>\n<html lang="es" data-modo="">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<meta name="visor-clave" content="">\n<meta name="application-version" content="' + VERSION + '">\n<title>BlinkDeck</title>\n' + h;
 cambiar("cuerpo", "</style>\n", "</style>\n</head>\n<body>\n");
 cambiar("ventana", /<meta name="claude:viewport-fit-sides"[^>]*>\n/, "");
 // Letras locales (visor/fuentes, licencia OFL): la página no pide nada a internet
 const letra = (fam, arch, peso) => `@font-face{font-family:"${fam}";font-weight:${peso};font-style:normal;font-display:swap;src:url(fuentes/${arch}-latin-${peso}-normal.woff2) format("woff2")}`;
 cambiar("letras", /<link rel="preconnect" href="https:\/\/fonts\.googleapis\.com">\n<link rel="stylesheet" href="https:\/\/fonts\.googleapis\.com[^>]*>\n/,
   "<style>" + [letra("Big Shoulders Stencil Display", "big-shoulders-stencil-display", 600), letra("Big Shoulders Stencil Display", "big-shoulders-stencil-display", 800), letra("IBM Plex Mono", "ibm-plex-mono", 400), letra("IBM Plex Mono", "ibm-plex-mono", 500)].join("\n") + "</style>\n");
+cambiar("acabado", '<link rel="stylesheet" href="visor/tubo.css">', () => "<style>\n" + fs.readFileSync(path.join(AQUI, "tubo.css"), "utf8") + "</style>");
 // Sin envoltorio: vivo.js usa las funciones de dibujo de la maqueta
 cambiar("abre", "<script>\n(function(){", "<script>");
 cambiar("cierra", "run();requestAnimationFrame(frame);\n})();\n</script>", 'requestAnimationFrame(frame);\n</script>\n<script src="vivo.js"></script>');
@@ -32,11 +34,11 @@ cambiar("reloj", /setInterval\(\(\)=>\{if\(paused\|\|channel!==1\)return;elapsed
 // Datos que llegan en vivo
 cambiar("cabecera", '<div class="ch">CH 01<small>~/APP</small></div>', '<div class="ch" id="chHud">CH —<small></small></div>');
 cambiar("carpetas", /<ul class="carpetas" id="carpetas">[\s\S]*?<\/ul>/, '<ul class="carpetas" id="carpetas"></ul>');
-cambiar("servidor", '<span class="val ok">● EN MARCHA · 127.0.0.1:4747</span>', '<span class="val ok" id="srv">● EN MARCHA</span>');
+cambiar("servidor", '<span class="val ok">MAQUETA · SIN CONEXIÓN</span>', '<span class="val ok" id="srv">● EN MARCHA</span>');
 cambiar("canal del menú", '$("osdCh").textContent="CH 0"+channel;', '$("osdCh").textContent=$("chOut").textContent;');
 // Sin el servidor sosteniendo la petición (pid), se responde en la terminal
 cambiar("terminal", 'n.estado==="pend"?(!responderAqui?', 'n.estado==="pend"?(!responderAqui||n.terminal?');
-cambiar("versión", "<span>0.12 · maqueta</span>", "<span>0.13</span>");
+cambiar("versión", "<span>Maqueta sin conexión</span>", `<span>${ROTULO}</span>`);
 h = h.replace(/\s*$/, "\n</body>\n</html>\n");
 fs.writeFileSync(path.join(AQUI, "pagina.html"), h);
 console.log(`pagina.html lista (${cambios.length} cambios sobre la maqueta, ${Math.round(h.length / 1024)} KB)`);

@@ -3,20 +3,41 @@
 // cada foto a sus funciones (mk, set, paintNeeds…). No calcula estados: eso lo hace el motor.
 (() => {
 "use strict";
-const CLAVE = (document.querySelector('meta[name="visor-clave"]') || {}).content || "", PAGINA = Math.random().toString(36).slice(2, 10);
+const CLAVE = soloLectura ? "" : (document.querySelector('meta[name="visor-clave"]') || {}).content || "", PAGINA = crypto.randomUUID();
+document.querySelector('meta[name="visor-clave"]')?.remove();
+const INSTANCIA = document.documentElement.dataset.instancia;
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c]);   // todo lo que llega de fuera se escapa antes de dibujarlo
 const pad = (n) => String(n).padStart(2, "0");
 const linea = (s, n) => { s = String(s ?? "").split("\n").map((x) => x.trim()).filter(Boolean).join(" "); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+function resumir(titulo) {
+  const texto=linea(titulo,120);
+  if(texto.length<=28)return texto;
+  const frase=texto.replace(/^(?:por favor,? |necesito que |quiero que |please )/i,"").split(/[,;]|\s+(?:para|porque|con el fin de|because)\s+/i)[0];
+  if(frase.length>=8&&frase.length<=28)return frase;
+  const corte=frase.slice(0,27).lastIndexOf(" ");
+  return texto.slice(0,corte>=13?corte:26)+"…";
+}
 const carpetaCorta = (c) => (String(c || "").split(/[\\/]/).filter(Boolean).pop() || "").toUpperCase();
 const modeloCorto = (m) => { const x = /(opus|sonnet|haiku|fable)/i.exec(m || ""); return x ? x[1].toLowerCase() : String(m || "").slice(0, 10); };
 const rol = (d) => (d.id === "L" ? "lead" : /^(explore|plan)$/i.test(d.tipo || "") ? "scout" : "work");
-const nombreDe = (s, d) => (!d ? "" : d.id === "L" ? linea(s.titulo, 60) || linea(s.encargo, 60) || carpetaCorta(s.carpeta) || "Sesión" : d.encargo || d.tipo || "Subagente");
+const privado = () => screen.classList.contains("privado");
+screen.classList.add("en-vivo");
+function nombreDe(s, d) {
+  if (!d) return "";
+  const lider = d.id === "L";
+  // Los nombres de tareas pueden contener la petición completa. Solo mostrar
+  // un identificador de esta pestaña mientras la pantalla se comparte.
+  if (privado()) {
+    return (lider ? "Sesión " : "Agente ") + idDe(s.id, d.id).slice(1).padStart(2, "0");
+  }
+  return lider ? linea(s.titulo, 60) || linea(s.encargo, 60) || carpetaCorta(s.carpeta) || "Sesión" : d.encargo || d.tipo || "Subagente";
+}
 const hora = (t) => { const d = new Date(t); return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const INACTIVA_MS = 7 * 60 * 1000;   // una sesión que lleva 7 minutos en tu turno sale del escenario y queda en «Inactivos»
 
 let vacio = false; // canal vacío tras el único proyecto
-let todas = false, foto = null, ultima = null, off = 0, T0 = null, canal = null, enLinea = false, primera = true;
+let todas = false, foto = null, original = null, ultima = null, off = 0, T0 = null, canal = null, enLinea = false, primera = true;
 const IDS = new Map(); let nId = 0;
 const idDe = (sid, aid) => { const k = sid + "|" + aid; if (!IDS.has(k)) IDS.set(k, "g" + (++nId)); return IDS.get(k); };
 const seg = (t) => (t - T0) / 1000;           // milisegundos del servidor → segundos del reloj de la maqueta
@@ -27,13 +48,16 @@ const memo = new WeakMap();
 function textoDe(s, d) {
   // «Espera a 02 03»: la maqueta dibuja las caras de esos agentes
   if ((d.estado === "wait" || d.estado === "bg") && d.texto) {
-    const ms = d.texto.split(" "), ids = ms.map((m) => s.agentes.find((x) => x.matricula === m)).filter(Boolean).map((x) => idDe(s.id, x.id)).filter((id) => A[id]);
+    // Resolver contra la foto completa. En la primera pintura el hijo aún
+    // puede no tener nodo; set() dibuja su cara al montarlo.
+    const ms = d.texto.split(" ");
+    const ids = ms.map(m => s.agentes.find(x => x.matricula === m)).filter(Boolean).map(x => idDe(s.id, x.id));
     if (ids.length && ids.length === ms.length) return ids;
   }
   return esc(linea(d.texto, 120));
 }
 function poner(s, d, nuevoCanal, exenta) {
-  const id = idDe(s.id, d.id), par = d.padre ? idDe(s.id, d.padre) : null, nombre = esc(nombreDe(s, d)), modelo = esc(modeloCorto(d.modelo));
+  const id = idDe(s.id, d.id), par = d.padre ? idDe(s.id, d.padre) : null, titulo = nombreDe(s,d), nombre = esc(resumir(titulo)), modelo = esc(modeloCorto(d.modelo));
   if (!A[id]) {
     if (par && !A[par]) return;
     mk(id, par, rol(d), nombre, modelo, d.fondo);
@@ -42,7 +66,8 @@ function poner(s, d, nuevoCanal, exenta) {
     if (par && d.termino != null && (nuevoCanal || ahoraMs() - d.termino > 4000)) { a.folded = true; a.el.hidden = true; }
   }
   const a = A[id], m = memo.get(a) || {}, st = ST[d.estado] ? d.estado : "think", texto = textoDe(s, d);
-  if (a.name !== nombre) { a.name = nombre; a.el.querySelector(".plate").innerHTML = nombre; a.el.setAttribute("aria-label", nombre); a.el.dataset.tip = nombre + "|Tócala para ver todo lo que hizo."; a.hl.querySelector(".hn").innerHTML = nombre; }
+  a.completo = esc(linea(titulo,120));
+  if (a.name !== nombre) { a.name = nombre; a.el.querySelector(".plate").innerHTML = nombre; a.hl.querySelector(".hn").innerHTML = nombre; }
   if (a.model !== modelo) { a.model = modelo; a.el.querySelector(".mdl").textContent = modelo; a.hl.querySelector(".hm").textContent = modelo; }
   const clave = st + "|" + JSON.stringify(texto);
   if (m.clave !== clave) {
@@ -114,38 +139,45 @@ function pintarPlan(S) {
 
 // ——— Te necesita: de todos los canales, primero quien más lleva esperando ———
 const vistas = new Set(), recordados = new Set();
+// Cambiar de canal reconstruye las fichas, no el estado de un envío. La misma
+// solicitud no vuelve a ser accionable si se pierde o retrasa su acuse.
+const enviadas = new Map();
 let needsClave = "";
 function necesidades(f) {
   const nuevas = [];
   for (const s of f.sesiones) for (const n of s.necesita) {
-    const k = s.id + "|" + n.agente + "|" + n.tipo + "|" + n.desde, id = idDe(s.id, n.agente), d = s.agentes.find((x) => x.id === n.agente), otro = s.canal !== canal;
+    const k = JSON.stringify([s.id, n.agente, n.tipo, n.tuid, n.desde]), id = idDe(s.id, n.agente), d = s.agentes.find((x) => x.id === n.agente), otro = s.canal !== canal;
     if (otro || !A[id]) OTROS[id] = { id, name: esc(nombreDe(s, d)), role: d ? rol(d) : "lead", t: trait(id + (d ? d.id : "")), st: n.tipo };
     nuevas.push({ k, id, s, n, otro });
   }
   nuevas.sort((x, y) => x.n.desde - y.n.desde);
   const antes = new Map(needs.map((x) => [x.k, x])), ahora = new Set(nuevas.map((x) => x.k)), lista = [];
   for (const x of nuevas) {
-    let n = antes.get(x.k);
+    let n = antes.get(x.k) || enviadas.get(x.k);
     if (!n) {
       n = { k: x.k, estado: "pend" };
       n.fin = (r) => responder(n, r);
       if (!primera && !vistas.has(x.k)) { suena("need"); avisar(`CH ${pad(x.s.canal)} te necesita`, x.n.texto, x.k); }
       vistas.add(x.k);
     }
-    Object.assign(n, { id: x.id, st: ST[x.n.tipo] ? x.n.tipo : "ask", text: esc(linea(x.n.texto, 160)), canal: x.otro ? "CH " + pad(x.s.canal) : null, t0: seg(x.n.desde),
-      opts: x.n.tipo === "ask" && x.n.unica && x.n.opciones && x.n.opciones.length ? x.n.opciones.map((o) => esc(o)) : null, pid: x.n.pid, terminal: !x.n.pid });
+    Object.assign(n, { id: x.id, st: ST[x.n.tipo] ? x.n.tipo : "ask", text: esc(x.n.detalle || linea(x.n.texto, 160)), canal: x.otro ? "CH " + pad(x.s.canal) : null, t0: seg(x.n.desde),
+      opts: x.n.tipo === "ask" && x.n.unica && x.n.opciones && x.n.opciones.length ? x.n.opciones.map((o) => esc(o)) : null, pid: x.n.pid, operacion: esc(x.n.operacion || "Permiso"), terminal: !x.n.pid });
+    n.vencida = x.n.vencida === true;
     lista.push(n); recordar(x, n);
   }
-  // Lo que ya no está en la cola: si lo respondiste aquí se enseña el resultado un momento; si se respondió en la terminal, se va
+  // Quitar una solicitud de la señal NO equivale a confirmar un envío: puede
+  // haber caducado, haberse cancelado o contestado en otra ventana.
   for (const n of needs) if (!ahora.has(n.k)) {
-    if (n.estado === "env") { n.estado = n.r === "no" ? "no" : "ok"; n.sale = Date.now() + 1300; }
-    if (n.sale && Date.now() < n.sale) lista.push(n);
+    if (n.estado === "env" || (n.sale && Date.now() < n.sale)) lista.push(n);
+  }
+  for (const [k, n] of enviadas) {
+    if (!ahora.has(k) && n.estado !== "env" && Date.now() >= n.sale) enviadas.delete(k);
   }
   needs.length = 0; needs.push(...lista);
   interferencias(f);
   const clave = needs.map((n) => n.k + n.estado + (n.pid || "") + n.canal + n.text).join("|") + responderAqui + choques.map((c) => c.id + c.visto + c.tb + c.b).join("|");
   if (clave !== needsClave) { needsClave = clave; paintNeeds(); } else pintarTiempos();
-  if (needs.some((n) => n.sale)) setTimeout(() => foto && !paused && necesidades(foto), 1400);
+  if (needs.some((n) => n.sale && !ahora.has(n.k))) setTimeout(() => foto && !paused && necesidades(foto), 1400);
 }
 // Posible interferencia: la calcula el motor; aquí solo se recuerda cuáles marcaste como vistas o resueltas
 const resueltas = new Set(), avisadas = new Set();
@@ -162,26 +194,64 @@ function interferencias(f) {
   choques.length = 0; choques.push(...lista);
 }
 needsEl.addEventListener("click", (e) => { const b = e.target.closest("[data-cr]"); if (b) { const c = choques[+b.dataset.cr]; if (c) resueltas.add(c.id); } }, true);
+// Una notificación o un clic programático no constituyen una decisión.
+// Los botones existentes funcionan igual con puntero, teclado y tacto.
+needsEl.addEventListener("click", (e) => {
+  if (!e.isTrusted && e.target.closest(".acts button[data-n]")) e.stopImmediatePropagation();
+}, true);
 function responder(n, r) {
-  if (n.estado !== "pend" || !n.pid) return;
-  n.estado = "env"; n.r = r; needsClave = ""; paintNeeds();
-  const decision = r === "si" ? "allow" : r === "no" ? "deny" : "answer";
-  // Las opciones se dibujan escapadas; al servidor va el texto original
-  const opcion = decision === "answer" ? new DOMParser().parseFromString(r, "text/html").documentElement.textContent : undefined;
-  fetch("responder", { method: "POST", headers: { "content-type": "application/json", "x-visor-clave": CLAVE }, body: JSON.stringify({ id: n.pid, decision, opcion }) })
-    .then((x) => { if (!x.ok) caduca(n); }).catch(() => caduca(n));
+  if (privado() && (n.st !== "perm" || (r === "si" && n.revisada !== n.pid))) return;
+  if (soloLectura || !enLinea || paused || vacio || !osd.hidden ||
+      n.estado !== "pend" || !n.pid || !responderAqui || n.terminal || document.hidden) return;
+  // dataset ya entrega texto, no HTML. En preguntas «si» y «no» son
+  // etiquetas literales. Solo un permiso real admite permitir o denegar.
+  const pregunta = n.st === "ask" && n.opts?.includes(esc(r));
+  const decision = pregunta ? "answer" : n.st !== "perm" ? null :
+    r === "si" ? "allow" : r === "no" ? "deny" : null;
+  if (!decision) return;
+  const opcion = pregunta ? r : undefined;
+  const id = n.pid;
+  enviadas.set(n.k, n);
+  n.estado = "env"; n.r = esc(r); needsClave = ""; paintNeeds();
+  const control = new AbortController(), fin = setTimeout(() => control.abort(), 6000);
+  fetch("responder", { method: "POST", headers: { "content-type": "application/json", "x-visor-clave": CLAVE },
+    body: JSON.stringify({ id, decision, opcion, pagina: PAGINA }), redirect: "error", signal: control.signal })
+    .then(async x => {
+      if (x.status === 409) return resultadoEnvio(n, "cad");
+      const acuse = x.status === 200 && await x.json();
+      if (!acuse || acuse.ok !== true || acuse.id !== id) return resultadoEnvio(n, "duda");
+      // Confirma la entrega de una decisión, no la ejecución de la herramienta.
+      resultadoEnvio(n, decision === "deny" ? "no" : "ok");
+    }).catch(() => resultadoEnvio(n, "duda")).finally(() => clearTimeout(fin));
 }
-function caduca(n) { if (n.estado !== "env") return; n.estado = "cad"; needsClave = ""; paintNeeds(); setTimeout(() => { if (n.estado === "cad") { n.estado = "pend"; n.terminal = true; n.pid = undefined; needsClave = ""; paintNeeds(); } }, 2600); }
+function resultadoEnvio(n, estado) {
+  if (n.estado !== "env") return;
+  n.estado = estado;
+  n.sale = Date.now() + (estado === "ok" || estado === "no" ? 1300 : 3000);
+  needsClave = ""; paintNeeds();
+  setTimeout(() => foto && !paused && necesidades(foto), n.sale - Date.now() + 50);
+}
 // Si alguien lleva un rato esperándote, vuelve a sonar (MENÚ › AVISOS › RECORDAR)
 function recordar(x, n) {
   const min = +load("visor-recordar", "2"); if (!min || n.estado !== "pend") return;
   const r = x.k + "|" + min;
   if (ahoraMs() - x.n.desde >= min * 60000 && !recordados.has(r)) { recordados.add(r); if (!primera) { suena("need"); avisar(`CH ${pad(x.s.canal)} sigue esperándote`, x.n.texto, x.k); } }
 }
-// Aviso del sistema solo con el Visor tapado y si diste permiso. En privado, sin el texto
+// En privado ni siquiera crear el aviso: un título o una etiqueta bastan
+// para delatar actividad. Cerrar también los avisos vivos de esta pestaña.
+const avisosActivos = new Set();
+function cerrarAvisos() {
+  for (const aviso of avisosActivos) { try { aviso.close(); } catch {} }
+  avisosActivos.clear();
+}
+window.addEventListener("pagehide", cerrarAvisos);
 function avisar(titulo, cuerpo, tag) {
-  if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
-  try { new Notification(titulo, { body: screen.classList.contains("privado") ? "" : linea(cuerpo, 140), tag, silent: true }); } catch (e) {}
+  if (soloLectura || privado() || !document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
+  try {
+    const aviso = new Notification(titulo, { body: linea(cuerpo, 140), tag, silent: true });
+    avisosActivos.add(aviso);
+    aviso.onclose = () => avisosActivos.delete(aviso);
+  } catch {}
 }
 
 // ——— Canal: un proyecto. Nunca cambia solo; solo elige uno al abrir o si el tuyo desaparece ———
@@ -196,12 +266,14 @@ function elegir(f) {
 }
 function cambiar(n) {
   canal = n; reset(); planClave = null; needsClave = ""; carpetasClave = "";
-  const c = foto && foto.canales.find((x) => x.canal === n); if (c) save("visor-ch-carpeta", c.carpeta);
+  const c = foto && foto.canales.find((x) => x.canal === n); if (c && !privado()) save("visor-ch-carpeta", c.carpeta);
 }
 let carpetasClave = "";
 function pintarCanal(f, S) {
   const c = f.canales.find((x) => x.canal === canal);
-  $("chHud").innerHTML = todas ? "TODAS<small></small>" : c ? `CH ${pad(c.canal)}<small>${esc(carpetaCorta(c.carpeta))}</small>` : "CH —<small></small>";
+  const marcaCanal = todas ? "TODAS" : c ? "CH " + pad(c.canal) : "CH —";
+  const texto = privado() ? "PRIVADO" : !todas && c ? esc(carpetaCorta(c.carpeta)) : "";
+  $("chHud").innerHTML = (soloLectura ? modoVisor.toUpperCase() : marcaCanal) + `<small>${texto}</small>`;
   $("chOut").textContent = vacio && c ? "CH " + pad(c.canal + 1) : todas ? "TODAS" : c ? "CH " + pad(c.canal) : "CH —";
   $("knob").querySelector("svg").style.transform = `rotate(${(todas ? f.canales.length : (c ? c.canal : 1) - 1) * 45}deg)`;
   calls = S.reduce((t, s) => t + s.agentes.reduce((u, d) => u + d.acciones, 0), 0);
@@ -212,38 +284,102 @@ function pintarCanal(f, S) {
 }
 
 // ——— MENÚ › CANALES: conectar todo, o carpeta por carpeta, sin terminal. El servidor cambia los ajustes de Claude y guarda copia ———
-let conexiones = null;
-const pide = (ruta, cuerpo) => fetch(ruta, cuerpo ? { method: "POST", headers: { "content-type": "application/json", "x-visor-clave": CLAVE }, body: JSON.stringify(cuerpo) } : { headers: { "x-visor-clave": CLAVE } })
-  .then((r) => r.json().then((j) => (r.ok ? j : Promise.reject(new Error(j.error || r.status)))));
-function cargarCarpetas() { if (!CLAVE) return; pide("canales").then((j) => { conexiones = j; pintarCarpetas(); }).catch(() => {}); }
+let conexiones = null, guardandoCanales = false, revisionCanales = 0;
+const pide = async (ruta, cuerpo) => {
+  const r = await fetch(ruta, {
+    method: cuerpo ? "POST" : "GET", headers: { "content-type": "application/json", "x-visor-clave": CLAVE },
+    body: cuerpo ? JSON.stringify(cuerpo) : undefined, redirect: "error", signal: AbortSignal.timeout(5000),
+  });
+  if (!r.ok) throw new Error("No se pudo confirmar el cambio");
+  return r.json();
+};
+const canalesActivos = () => CLAVE && enLinea && !privado() && !guardandoCanales;
+function controlesCanales() {
+  const bloquear = !canalesActivos() || !conexiones;
+  $("todo").querySelectorAll("button").forEach(b => b.disabled = bloquear);
+  $("carpetas").querySelectorAll("button").forEach(b => b.disabled = bloquear || conexiones.todas);
+}
+async function canales(cuerpo) {
+  if (!canalesActivos()) return;
+  const revision = ++revisionCanales;
+  guardandoCanales = !!cuerpo;
+  controlesCanales();
+  try {
+    const c = await pide("canales", cuerpo);
+    if (revision !== revisionCanales) return;
+    if (typeof c.todas !== "boolean" || !Array.isArray(c.carpetas)) throw new Error("Canales incompletos");
+    conexiones = c;
+    pintarCarpetas();
+  } catch {
+    if (revision !== revisionCanales) return;
+    conexiones = null;
+    marca("todo", "");
+    $("carpetas").textContent = privado() ? "" : "Sin confirmar. Vuelve a abrir Canales.";
+  } finally {
+    if (revision === revisionCanales) { guardandoCanales = false; controlesCanales(); }
+  }
+}
+function cargarCarpetas() { canales(); }
 const igualCarpeta = (a, b) => String(a).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === String(b).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 function pintarCarpetas() {
+  if (privado()) { $("carpetas").replaceChildren(); return; }
   const c = conexiones; if (!c) return;
   marca("todo", c.todas ? "si" : "no"); $("carpetas").classList.toggle("auto", c.todas);
   const cs = foto ? foto.canales : [];
   $("carpetas").innerHTML = c.carpetas.map((x, i) => {
     const ch = cs.find((y) => igualCarpeta(y.carpeta, x.carpeta) || foto.sesiones.some((s) => s.canal === y.canal && igualCarpeta(s.carpeta, x.carpeta)));
     const on = c.todas || x.conectada;
-    return `<li class="row"><b class="${ch ? "" : "no"}">${ch ? "CH " + pad(ch.canal) : "—"}</b><span data-tip="${esc(x.carpeta)}">${esc(x.ver || x.carpeta)}</span>${ch && ch.te ? `<em class="ask">${ch.te} te ${ch.te === 1 ? "espera" : "esperan"}</em>` : ""}` +
+    return `<li class="row"><b class="${ch ? "" : "no"}">${ch ? "CH " + pad(ch.canal) : "—"}</b><span data-ruta data-tip="${esc(x.carpeta)}">${esc(x.ver || x.carpeta)}</span>${ch && ch.te ? `<em class="ask">${ch.te} te ${ch.te === 1 ? "espera" : "esperan"}</em>` : ""}` +
       `<span class="opts"><button type="button" data-i="${i}" aria-pressed="${on}">${c.todas ? "AUTOMÁTICA" : on ? "CONECTADA" : "CONECTAR"}</button></span></li>`;
   }).join("");
-  $("carpetas").querySelectorAll("button[data-i]").forEach((b) => b.onclick = () => {
-    const x = c.carpetas[+b.dataset.i]; b.disabled = true;
-    pide("canales", { carpeta: x.carpeta, accion: x.conectada ? "quitar" : "conectar" }).then((j) => { conexiones = j; pintarCarpetas(); })
-      .catch((e) => { b.disabled = false; b.textContent = "ERROR"; b.dataset.tip = "No se pudo|" + esc(e.message); });
+  $("carpetas").querySelectorAll("button[data-i]").forEach(b => b.onclick = e => {
+    if (!e.isTrusted || osd.hidden || b.disabled || c !== conexiones || c.todas) return;
+    const x = c.carpetas[+b.dataset.i];
+    canales({ carpeta: x.carpeta, accion: x.conectada ? "quitar" : "conectar" });
   });
+  controlesCanales();
 }
-$("todo").querySelectorAll("button").forEach((b) => b.onclick = () => {
-  const si = b.dataset.v === "si"; if (!conexiones || si === conexiones.todas) return;
-  marca("todo", b.dataset.v);
-  pide("canales", { todas: true, accion: si ? "conectar" : "quitar" }).then((j) => { conexiones = j; pintarCarpetas(); }).catch(() => pintarCarpetas());
+$("todo").querySelectorAll("button").forEach(b => b.onclick = e => {
+  const si = b.dataset.v === "si";
+  if (!e.isTrusted || osd.hidden || b.disabled || !conexiones || si === conexiones.todas) return;
+  canales({ todas: true, accion: si ? "conectar" : "quitar" });
 });
 $("menu").addEventListener("click", () => { if (!osd.hidden) cargarCarpetas(); });
 osd.querySelector('.osd-tabs [data-p="canales"]').addEventListener("click", cargarCarpetas);
 
 // ——— MENÚ › AVISOS › ESPERA y RESPONDER llegan al servidor ———
-function mandarEspera() { if (CLAVE) pide("ajustes", { espera: +load("visor-espera", "60") }).catch(() => {}); }
-$("espera").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => setTimeout(mandarEspera, 0)));
+let esperaActual = null, inicializada = false;
+function reflejarEspera() {
+  const e = esperaActual, sinControl = !CLAVE || !e || !enLinea;
+  const terminal = e?.segundos === 0;
+  $("lb-responder").textContent = terminal ? "Solo terminal" : "Responder";
+  $("lb-espera").textContent = e?.fija ? "Espera · " + String(e.segundos).replace(".", ",") + " s" : "Espera";
+  $("espera").querySelectorAll("button").forEach(b => b.disabled = sinControl || e.fija);
+  $("responder").querySelectorAll("button").forEach(b => b.disabled = sinControl || terminal);
+  marca("espera", e?.segundos ?? "");
+  marca("responder", sinControl ? "" : responderAqui && !terminal ? "si" : "no");
+}
+async function mandarEspera(espera, inicial = false) {
+  if (!CLAVE || !enLinea || !esperaActual || esperaActual.fija) return;
+  try {
+    const r = await pide("ajustes", { espera, inicial });
+    if (r.espera === espera && !inicial) save("visor-espera", String(espera));
+  } catch {
+    $("lb-espera").textContent = "Sin confirmar";
+  }
+}
+function recibirEspera(e) {
+  if (!e || soloLectura) return;
+  if (!esperaActual || esperaActual.segundos !== e.segundos || esperaActual.fija !== e.fija) {
+    esperaActual = e;
+    reflejarEspera();
+  }
+  if (inicializada) return;
+  inicializada = true;
+  const guardada = +load("visor-espera", "");
+  if (!e.fija && !e.ajustada && [30, 60, 120].includes(guardada)) mandarEspera(guardada, true);
+}
+$("espera").querySelectorAll("button").forEach(b => b.onclick = () => mandarEspera(+b.dataset.v));
 $("responder").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => setTimeout(presente, 0)));
 
 // ——— Canal TODAS: una ficha por proyecto con la sesión que te espera o la que se movió por última vez ———
@@ -255,14 +391,79 @@ function fichas(f) {
     return { canal: c.canal, carpeta: esc(ultimaCarpeta(c.carpeta)), nombre, st: n ? n.tipo : ST[L.estado] ? L.estado : "think", texto: esc(linea(n ? n.texto : /^(wait|bg)$/.test(L.estado) ? "" : L.texto, 60)), te: c.te, t: trait(idDe(s.id, "L") + nombre) };
   }).filter(Boolean);
 }
-function verTodas(on) { todas = on; mosaico(on && foto ? fichas(foto) : null, (n) => { verTodas(false); if (n !== canal) cambiar(n); aplicar(ultima || foto); }); }
+function verTodas(on) { todas = on; mosaico(on && foto ? fichas(foto) : null, (n) => { verTodas(false); if (n !== canal) cambiar(n); aplicar(paused ? original : ultima || original); }); }
+
+// El original se conserva localmente para poder volver, incluso en pausa.
+// A la interfaz solo se entrega una copia sin texto de sesiones, rutas,
+// órdenes, opciones, resultados, historial ni datos del modelo.
+function paraCompartir(f) {
+  return {
+    ...f,
+    canales: f.canales.map(c => ({ ...c, carpeta: "" })),
+    sesiones: f.sesiones.map(s => ({
+      ...s, carpeta: "", proyecto: "", titulo: "", encargo: "", traza: [],
+      plan: s.plan.map((p,i) => ({ hecha:p.hecha, texto:"Paso " + pad(i+1) })),
+      agentes: s.agentes.map(d => ({
+        ...d, encargo:"", modelo:"", eventos:[],
+        texto: (CARA[ST[d.estado]?.f] || "En curso").split(":")[0],
+      })),
+      necesita: s.necesita.map(n => ({ ...n, texto:"Solicitud oculta", detalle:"", pregunta:"", opciones:null })),
+    })),
+    interferencias: (f.interferencias || []).map(x => ({ ...x, corto:"Archivo oculto" })),
+  };
+}
+
+function actualizarPrivacidad() {
+  cancelarRevision();
+  hideTip();
+  tipEl.textContent = "";
+  const cubrir = privado();
+  // localStorage da la orden de ocultar a todas; sessionStorage conserva
+  // esa protección al recargar una pestaña, aunque otra ya haya salido.
+  try { if (!soloLectura) sessionStorage.setItem("visor-proteger", cubrir ? "1" : ""); } catch {}
+  if (cubrir) {
+    cerrarAvisos();
+    try { actx?.close()?.catch(() => {}); } catch {}
+    actx = null;
+    $("avzBody").hidden = true;
+    $("avz").setAttribute("aria-expanded","false");
+    for (const g of Object.values(OTROS)) g.name = "Agente " + pad(g.id.slice(1));
+  }
+  $("avz").disabled = cubrir || soloLectura;
+  controlesCanales();
+  pintaNotif();
+  pintarCarpetas();
+  needsClave = "";
+  if (original) { aplicar(original); layout(); }
+  // Al volver, enfocar el texto, nunca el botón que aprobaría con Enter.
+  if (!cubrir) {
+    if (!osd.hidden) cargarCarpetas();
+    else needsEl.querySelector(".acts button[data-n]")?.closest(".need")?.querySelector(".q")?.focus();
+  }
+}
+$("priv").addEventListener("click", actualizarPrivacidad);
+function cancelarRevision() { for (const n of needs) delete n.revisada; }
+// Activar en todas las ventanas del mismo origen, salir solo en la actual.
+window.addEventListener("storage", e => {
+  if (!soloLectura && e.key === "visor-priv" && e.newValue === "1" && !privado()) {
+    setPriv(true, false);
+    actualizarPrivacidad();
+  }
+});
+if (soloLectura) {
+  document.title = "BlinkDeck · " + modoVisor;
+  $("tipoClave").textContent = "Temporal";
+}
+try { if (!soloLectura && sessionStorage.getItem("visor-proteger") === "1") setPriv(true, false); } catch {}
+actualizarPrivacidad();
 
 // ——— Cada foto ———
-function aplicar(f) {
-  foto = f;
+function aplicar(datos) {
+  original = datos;
+  const n = elegir(datos);
+  const f = foto = privado() ? paraCompartir(datos) : datos;
   if (T0 === null) T0 = Math.min(f.ahora, ...f.sesiones.map((s) => s.inicio));
   elapsed = seg(ahoraMs());
-  const n = elegir(f);
   senal(n != null);
   if (n !== canal) cambiar(n);
   const nuevoCanal = !Object.keys(A).length;
@@ -271,54 +472,95 @@ function aplicar(f) {
   for (const s of S) { for (const d of s.agentes) poner(s, d, nuevoCanal, exenta); hilos(s); }
   if (nuevoCanal && S.length) setTimeout(layout, 60);
   pintarPlan(S); necesidades(f); pintarCanal(f, S);
-  if (todas) { if (f.canales.length > 1) mosaico(fichas(f), (n) => { verTodas(false); if (n !== canal) cambiar(n); aplicar(ultima || foto); }); else verTodas(false); }
+  if (todas) { if (f.canales.length > 1) mosaico(fichas(f), (n) => { verTodas(false); if (n !== canal) cambiar(n); aplicar(paused ? original : ultima || original); }); else verTodas(false); }
   if (detailId && A[detailId]) renderDetail();
   primera = false;
 }
 function recibir(f) {
   if (!f || !Array.isArray(f.sesiones)) return;
   if (!Array.isArray(f.canales)) f.canales = [];
+  recibirEspera(f.espera);
   ultima = f; off = (f.ahora || Date.now()) - Date.now();
   if (!paused) aplicar(f);
 }
 // Lo que depende del tiempo (recoger subagentes, aparcar sesiones) se repasa aunque no lleguen fotos nuevas
-setInterval(() => { if (foto && !paused) aplicar(foto); }, 2000);
+setInterval(() => { if (enLinea && original && !paused) aplicar(original); }, 2000);
 // El reloj de la maqueta sigue al del servidor entre foto y foto
 setInterval(() => {
-  if (paused || T0 === null) return;
+  if (!enLinea || paused || T0 === null) return;
   elapsed = seg(ahoraMs());
   const S = foto ? foto.sesiones.filter((s) => s.canal === canal) : [];
   $("sTime").textContent = S.length ? stamp(elapsed - seg(Math.min(...S.map((s) => s.inicio)))) : "0:00";
 }, 250);
 
-// ——— Señal: sin servidor o sin ningún proyecto, «sin señal» ———
+// Sin transporte o sin proyecto no se puede enfocar un permiso detrás de la nieve.
+const contenido = screen.querySelector(".content"), cartel = snow.querySelector("p");
+let sinConexion = "CONECTANDO", cambioCanal;
 function senal(hay) {
-  const ok = enLinea && hay;
-  if (vacio) snow.hidden = false;
-  else if (ok === snow.hidden) { snow.hidden = ok; clearInterval(noiseT); }
-  const srv = $("srv"); srv.textContent = enLinea ? "● EN MARCHA · " + location.host : "○ SIN CONEXIÓN"; srv.className = "val " + (enLinea ? "ok" : "err");
+  const ok = enLinea && hay && !vacio && !snow.classList.contains("cambio");
+  snow.hidden = ok;
+  contenido.inert = !ok || !osd.hidden;
+  screen.classList.toggle("sin-conexion", !enLinea);
+  const texto = !enLinea ? sinConexion : vacio ? "CANAL VACÍO" : !hay && soloLectura ? "CARGANDO" : "SIN SEÑAL";
+  if (cartel.textContent !== texto) cartel.textContent = texto;
+  const srv = $("srv");
+  srv.textContent = !enLinea ? "○ " + sinConexion :
+    soloLectura ? modoVisor.toUpperCase() + " · SOLO LECTURA" : "● EN MARCHA · " + location.host;
+  srv.className = "val " + (enLinea ? "ok" : "err");
+}
+function perderSenal(mensaje = "SIN CONEXIÓN") {
+  if (!enLinea && sinConexion === mensaje) return;
+  cancelarRevision(); enLinea = false; sinConexion = mensaje; primera = true;
+  clearTimeout(cambioCanal); snow.classList.remove("cambio");
+  cerrarAvisos(); hideTip();
+  revisionCanales++; guardandoCanales = false; conexiones = null;
+  $("carpetas").replaceChildren(); marca("todo", "");
+  controlesCanales(); reflejarEspera();
+  senal(false);
+  needsClave = ""; paintNeeds();
 }
 // La rueda pasa al siguiente proyecto, con un instante de pantalla negra
 $("knob").onclick = () => {
-  beep(440); if (!foto || !foto.canales.length) return;
+  beep(440); if (!enLinea || !foto || !foto.canales.length) return;
   // Con un solo proyecto, la rueda pasa a un canal vacío: pantalla negra con «sin señal», como un monitor sin entrada; otra vuelta y regresa
-  if (foto.canales.length === 1) { vacio = !vacio; snow.classList.remove("cambio"); snow.hidden = !vacio; aplicar(paused ? foto : ultima || foto); return; }
+  if (foto.canales.length === 1) {
+    vacio = !vacio; snow.classList.remove("cambio");
+    aplicar(paused ? original : ultima || original); presente(); return;
+  }
   vacio = false;
   // Después del último proyecto viene TODAS (si hay más de uno), y después el primero
   const cs = foto.canales, i = cs.findIndex((c) => c.canal === canal);
   if (!todas && i === cs.length - 1 && cs.length > 1) { verTodas(true); pintarCanal(foto, foto.sesiones.filter((s) => s.canal === canal)); return; }
   const sig = todas ? cs[0].canal : cs[(i + 1) % cs.length].canal;
   if (todas) verTodas(false);
-  if (sig === canal) { aplicar(ultima || foto); return; }
-  cambiar(sig); snow.classList.add("cambio"); snow.hidden = false;
-  setTimeout(() => { snow.hidden = true; snow.classList.remove("cambio"); aplicar(paused ? foto : ultima || foto); }, reduce ? 0 : 220);
+  if (sig === canal) { aplicar(paused ? original : ultima || original); return; }
+  cambiar(sig); snow.classList.add("cambio"); senal(false);
+  clearTimeout(cambioCanal);
+  cambioCanal = setTimeout(() => { snow.classList.remove("cambio"); aplicar(paused ? original : ultima || original); }, reduce ? 0 : 220);
 };
 // Pausa congela la imagen; al quitarla vuelve al presente
-{ const p = $("pause").onclick; $("pause").onclick = (e) => { p(e); if (!paused && ultima) aplicar(ultima); }; }
+{ const p = $("pause").onclick; $("pause").onclick = e => {
+  p(e); cancelarRevision(); needsClave = ""; presente();
+  if (!paused && ultima) aplicar(ultima);
+  else paintNeeds();
+}; }
 
 // La página dice si está a la vista: solo entonces el servidor sostiene los permisos para responderlos aquí
-function presente() { if (!CLAVE) return; try { fetch("presencia", { method: "POST", keepalive: true, headers: { "content-type": "application/json", "x-visor-clave": CLAVE }, body: JSON.stringify({ pagina: PAGINA, visible: !document.hidden, responder: responderAqui }) }).catch(() => {}); } catch (e) {} }
-document.addEventListener("visibilitychange", presente); setInterval(presente, 20000); presente();
+function presente() {
+  if (!CLAVE || !enLinea) return;
+  fetch("presencia", {
+    method: "POST", keepalive: true, redirect: "error",
+    headers: { "content-type": "application/json", "x-visor-clave": CLAVE },
+    body: JSON.stringify({ pagina: PAGINA, visible: !document.hidden && !vacio && !paused, responder: responderAqui, privado: privado() }),
+  }).catch(() => {});
+}
+$("priv").addEventListener("click", presente);
+window.addEventListener("storage", e => { if(e.key==="visor-priv")presente(); });
+document.addEventListener("visibilitychange", () => {
+  if(document.hidden){ cancelarRevision(); paintNeeds(); }
+  presente();
+});
+setInterval(presente, 20000);
 
 // Teclas: M sonido, V visto, P pausa (con el menú cerrado)
 document.addEventListener("keydown", (e) => {
@@ -327,11 +569,33 @@ document.addEventListener("keydown", (e) => {
   if (b && !$(b).disabled) { e.preventDefault(); $(b).click(); }
 });
 
+// «open» solo confirma el transporte. Esperar datos completos antes de
+// indicar «en marcha» o enviar la presencia de una página con capacidad de actuar.
 function conectar() {
-  const es = new EventSource("eventos");
-  es.onopen = () => { enLinea = true; senal(!!(foto && foto.canales.length)); mandarEspera(); presente(); };
-  es.onmessage = (e) => { let f; try { f = JSON.parse(e.data); } catch (x) { return; } enLinea = true; recibir(f); };
-  es.onerror = () => { enLinea = false; senal(false); };
+  const es = new EventSource("eventos?pagina=" + PAGINA);
+  es.onmessage = e => {
+    let f;
+    try { f = JSON.parse(e.data); } catch { perderSenal(); return; }
+    if (!f || !Number.isFinite(f.ahora) || !Array.isArray(f.sesiones) || !Array.isArray(f.canales)) {
+      perderSenal(); return;
+    }
+    if (!INSTANCIA || f.instancia !== INSTANCIA || f.modo !== modoVisor) {
+      es.close();
+      perderSenal("SEÑAL NUEVA · RECARGA");
+      return;
+    }
+    const primeraFoto = !enLinea;
+    enLinea = true;
+    recibir(f);
+    if (primeraFoto) {
+      if (paused) senal(!!foto?.canales.length);
+      reflejarEspera(); controlesCanales(); presente();
+      if (!osd.hidden) cargarCarpetas();
+    }
+  };
+  es.onerror = () => perderSenal();
+  window.addEventListener("pagehide", () => { es.close(); perderSenal(); }, { once: true });
 }
-senal(false); conectar();
+window.addEventListener("pageshow", e => { if (e.persisted) conectar(); });
+reflejarEspera(); senal(false); conectar();
 })();

@@ -1,0 +1,85 @@
+/**
+ * Entorno local descartable. Inyecta una clave efímera, un hogar nuevo y un
+ * puerto de prueba. Los avisos son objetos en memoria, no órdenes de trabajo.
+ */
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as espera } from 'node:timers/promises';
+
+const servidor = fileURLToPath(new URL('../visor/servidor.mjs', import.meta.url));
+export function temporal(t) {
+  const casa = mkdtempSync(path.join(tmpdir(), 'visor ensayo '));
+  t.after(() => rmSync(casa, { recursive: true, force:true }));
+  return casa;
+}
+
+export async function puertoLibre() {
+  const s = createServer();
+  s.listen(0, '127.0.0.1'); await once(s, 'listening');
+  const p = s.address().port;
+  s.close(); await once(s, 'close');
+  return p;
+}
+export async function hasta(consulta, condicion, etiqueta, limite=3000) {
+  const vence = Date.now()+limite;
+  do {
+    const x = await consulta();
+    if (condicion(x)) return x;
+    await espera(12);
+  } while(Date.now()<vence);
+  throw new Error('No se observó: '+etiqueta);
+}
+
+export async function entorno(t, {args=[], preparar, sinClave=false}={}) {
+  const dir = temporal(t), puerto = await puertoLibre();
+  let clave = randomBytes(24).toString('hex');
+  const url='http://127.0.0.1:'+puerto;
+  if (preparar) preparar(dir,puerto,clave);
+  const env = {
+    HOME:dir, USERPROFILE:dir, LOCALAPPDATA:dir, APPDATA:dir, TEMP:dir,TMP:dir,TMPDIR:dir, VISOR_CLAVE:clave,
+    ...(process.platform==='win32'?{SystemRoot:process.env.SystemRoot}:{}),
+  };
+  if(sinClave) delete env.VISOR_CLAVE;
+  const hijo=spawn(process.execPath,[servidor,'--sin-grabar','--port',String(puerto),...args],{env,cwd:dir,stdio:'ignore'});
+  const conexiones=new Map();
+  const desconectar=pagina=>{conexiones.get(pagina)?.abort();conexiones.delete(pagina);};
+  const terminar=async()=>{
+    for(const pagina of conexiones.keys())desconectar(pagina);
+    if(hijo.exitCode===null&&hijo.signalCode===null){const salida=once(hijo,'exit');hijo.kill();await salida;}
+  };
+  // El mismo directorio temporal sigue vacío de datos ajenos durante el cierre.
+  t.after(terminar);
+  let pantalla;
+  const solicitar=(ruta,dato,autenticada=true)=>fetch(url+ruta,{
+    method:dato===undefined?'GET':'POST',signal:AbortSignal.timeout(5000),
+    headers:{'content-type':'application/json',...(autenticada?{'x-visor-clave':pantalla}:{})},
+    body:dato===undefined?undefined:JSON.stringify(dato),
+  });
+  await hasta(()=>solicitar('/salud').then(x=>x.json()).catch(()=>null),x=>x?.ok,'arranque');
+  pantalla=(await (await solicitar('/',undefined,false)).text()).match(/name="visor-clave" content="([^"]+)"/)[1];
+  const avisar=(tipo,datos={},sesion='turno')=>solicitar('/hook?k='+clave,{
+    session_id:sesion,hook_event_name:tipo,cwd:dir,...datos
+  }).then(x=>x.text());
+  const foto=()=>solicitar('/foto').then(x=>x.json());
+  const pendiente=async (id,sid='turno')=>{
+    const buscar=()=>foto().then(f=>f.sesiones.find(s=>s.id===sid)?.necesita.find(n=>n.tuid===id&&n.pid));
+    return hasta(buscar, x=>!!x, 'solicitud en curso '+id);
+  };
+  const responder=(id,decision,opcion,pagina='prueba')=>solicitar('/responder',{id,decision,opcion,pagina}).then(r=>r.status);
+  const presencia=async (visible=true,responder=true,pagina='prueba',privado=false)=>{
+    if(!conexiones.has(pagina) && !args.includes('--demo') && !args.includes('--repetir')){
+      const control=new AbortController();
+      const r=await fetch(url+'/eventos?pagina='+encodeURIComponent(pagina),{signal:control.signal});
+      if (!r.ok) throw new Error('No hay señal de prueba.');
+      conexiones.set(pagina,control);
+    }
+    return solicitar('/presencia',{pagina,visible,responder,privado});
+  };
+  return {dir,puerto,avisar,solicitar,foto,pendiente,presencia,responder,terminar,desconectar};
+}
