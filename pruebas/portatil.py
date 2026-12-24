@@ -15,10 +15,14 @@ with tempfile.TemporaryDirectory() as carpeta, sync_playwright() as pw:
             expect(p.locator('#needs .need').first).to_be_visible(timeout=3000)
             expect(p.locator('#needs')).to_contain_text('Solo lectura')
             expect(p.locator('#needs .acts button')).to_have_count(0)
+            p.evaluate('document.fonts.ready')
+            p.wait_for_timeout(600)
+            p.screenshot(path=f'resultados/demo-{w}.png',animations='disabled')
             if w<640:
                 assert p.locator('#needs').bounding_box()['y'] < p.locator('#stage').bounding_box()['y']
             p.locator('#priv').click()
             expect(p.locator('#chHud')).to_contain_text('PRIVADO')
+            p.screenshot(path=f'resultados/demo-privado-{w}.png',animations='disabled')
             p.locator('#priv').click()
             p.locator('#planToggle').click()
             expect(p.locator('#plan')).to_be_hidden()
