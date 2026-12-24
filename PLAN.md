@@ -1,4 +1,11 @@
-# De RC.2 a BlinkDeck 1.0
+# De RC.3 a BlinkDeck 1.0
+
+## RC.3 · Candidata
+
+- [x] Vincular consola y lectura de sesiones al proceso en vivo y a la reproducción. Conservar la demo sin cuenta.
+- [x] Validar argumentos antes de cambiar ajustes, probar retirada y comprobar el puente en un puerto temporal.
+- [x] Simular dos permisos con el mismo identificador en sesiones distintas y reanudar 30 sesiones en tres proyectos.
+- [x] Rechazar grabaciones vacías o con líneas rotas antes de abrir la pantalla.
 
 ## RC.2 · Revisión
 

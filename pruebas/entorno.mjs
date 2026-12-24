@@ -37,7 +37,15 @@ export async function hasta(consulta, condicion, etiqueta, limite=3000) {
 }
 
 export async function entorno(t, {args=[], preparar, sinClave=false}={}) {
-  const dir = temporal(t), puerto = await puertoLibre();
+  // Windows mantiene bloqueado el directorio de trabajo de un proceso vivo.
+  // Cerrar sus conexiones y esperar su salida ANTES de retirar el perfil.
+  const dir = mkdtempSync(path.join(tmpdir(), 'visor ensayo '));
+  let cerrar;
+  t.after(async()=>{
+    try { await cerrar?.(); }
+    finally { rmSync(dir,{recursive:true,force:true,maxRetries:4,retryDelay:120}); }
+  });
+  const puerto = await puertoLibre();
   let clave = randomBytes(24).toString('hex');
   const url='http://127.0.0.1:'+puerto;
   if (preparar) preparar(dir,puerto,clave);
@@ -54,8 +62,7 @@ export async function entorno(t, {args=[], preparar, sinClave=false}={}) {
     for(const pagina of conexiones.keys())desconectar(pagina);
     if(hijo.exitCode===null&&hijo.signalCode===null){const salida=once(hijo,'exit');hijo.kill();await salida;}
   };
-  // El mismo directorio temporal sigue vacío de datos ajenos durante el cierre.
-  t.after(terminar);
+  cerrar=terminar;
   let pantalla, base='', cookie={};
   const solicitar=(ruta,dato,autenticada=true)=>fetch(url+(/^\/(hook|salud)\b/.test(ruta)?'':base)+ruta,{
     method:dato===undefined?'GET':'POST',signal:AbortSignal.timeout(5000),

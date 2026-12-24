@@ -35,7 +35,25 @@ jobs:
           node-version: 24
       - run: node visor/construir.mjs && git diff --exit-code visor/pagina.html
       - run: node visor/demo-portatil.mjs
-      - run: node --test pruebas/candidata.test.mjs pruebas/rc2.test.mjs pruebas/arranque.test.mjs
+      - run: node --test --test-timeout=30000 pruebas/candidata.test.mjs pruebas/rc2.test.mjs pruebas/arranque.test.mjs
+      - name: Verificar Demo.cmd con datos ficticios
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $proceso = Start-Process -FilePath "cmd.exe" -ArgumentList "/d /c Demo.cmd" -PassThru
+          try {
+            $salud = $null
+            for ($i=0; $i -lt 20; $i++) {
+              Start-Sleep -Milliseconds 600
+              if ($proceso.HasExited) { throw "El lanzador terminó antes de tiempo" }
+              try { $salud = Invoke-RestMethod "http://127.0.0.1:4876/salud" -TimeoutSec 2 } catch { continue }
+              if ($salud.sesiones -gt 0) { break }
+            }
+            if ($salud.servicio -ne "visor" -or $salud.modo -ne "demo" -or $salud.grabando -or $salud.sesiones -ne 1) { throw "Demo sin señal" }
+            Write-Output "Demo.cmd inició el servidor de demostración sin grabar."
+          } finally {
+            if (-not $proceso.HasExited) { taskkill.exe /T /F /PID $proceso.Id }
+          }
   navegador:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

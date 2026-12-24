@@ -63,8 +63,10 @@ async function prepararRepeticion() {
   if (DEMO) return (await import("./simulacion.mjs")).simular();
   const fuente=path.resolve(arg("repetir"));
   const texto=fs.readFileSync(fuente,"utf8");
-  const regs=fuente.endsWith(".blink.ndjson") ? (await import("../proveedores/ndjson.mjs")).importar(texto) : leerLineas(texto);
-  if (!regs.length || regs.length !== texto.split("\n").filter(l=>l.trim()).length && !fuente.endsWith(".blink.ndjson") ||
+  const formatoV1=fuente.endsWith(".blink.ndjson");
+  const regs=formatoV1 ? (await import("../proveedores/ndjson.mjs")).importar(texto) : leerLineas(texto);
+  const incompleto=!formatoV1 && regs.length !== texto.split("\n").filter(l=>l.trim()).length;
+  if (!regs.length || incompleto ||
       regs.some(r => !Number.isFinite(Date.parse(r.ts)) || !avisoValido(r.payload))) throw Error("Archivo incompleto");
   const uso = tiene("uso") ? JSON.parse(fs.readFileSync(path.resolve(arg("uso")), "utf8")) : null;
   return { regs, uso };
@@ -392,7 +394,7 @@ const servidor = http.createServer((req, res) => {
     req.on("end", () => {
       let payload; try { payload = JSON.parse(cuerpo); } catch {}
       const reg = !demasiado && payload && typeof payload === "object" && !Array.isArray(payload) ? { ts: new Date().toISOString(), via: "http", payload } : null;
-      if (!reg || !avisoValido(payload) || (payload.codex_observado || payload.hook_event_name === "CodexPermissionClosed")) {
+      if (!reg || !avisoValido(payload) || payload.codex_observado || payload.hook_event_name === "CodexPermissionClosed") {
         res.writeHead(400); res.end(); return;
       }
       const op = reg && payload.hook_event_name === "PermissionRequest" && tomarLlamada(payload);

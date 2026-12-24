@@ -1,8 +1,8 @@
-# Lista para validar 0.50 RC.2
+# Lista para validar 0.50 RC.3
 
 **Antecedentes de la RC.1** · la base visual de 0.13 y los créditos se conservaron. Las regresiones usan Node en Linux y Chromium con eventos ficticios. En Codex se obtuvo la respuesta de inicialización, pero el entorno aislado no permitió crear un hilo; no se hizo un turno. No hay prueba de sesión real de Claude Code ni de Windows.
 
-**Cómo repetir la prueba del paquete:** registra el SHA-256 del ZIP (`Get-FileHash .\Visor-0.50.0-rc.1.zip`), la versión de Node y el sistema. Descomprime en una ruta con espacios y acentos. Abre **Demo.cmd** sin iniciar sesión. Confirma que la pantalla muestra **DEMO**, que hay seis agentes y que no ofrece aprobar solicitudes. Cierra y comprueba que el servidor se apaga. No confundas esta prueba con abrir la maqueta HTML.
+**Cómo repetir la prueba del paquete:** registra el SHA-256 del ZIP (`Get-FileHash .\BlinkDeck-0.50.0-rc.3.zip`), la versión de Node y el sistema. Descomprime en una ruta con espacios y acentos. Abre **Demo.cmd** sin iniciar sesión. Confirma que la pantalla muestra **DEMO**, que hay seis agentes y que no ofrece aprobar solicitudes. Cierra y comprueba que el servidor se apaga. No confundas esta prueba con abrir la maqueta HTML.
 
 Regresiones dirigidas desde el [listado de comandos](../README.md#desarrollo-y-verificación):
 

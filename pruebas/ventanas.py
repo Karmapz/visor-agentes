@@ -46,7 +46,7 @@ def probar(br,salida):
                 p.locator('#lay [data-v="'+modo+'"]').click()
                 p.keyboard.press('Escape')
                 p.mouse.move(2,2)
-                for ancho,alto in [(1366,768),(1024,576),(860,450),(760,410),(641,480),(605,650),(390,844)]:
+                for ancho,alto in [(1920,1080),(1366,768),(1024,576),(860,450),(760,410),(641,480),(640,480),(605,650),(390,844)]:
                     p.set_viewport_size({'width':ancho,'height':alto})
                     p.wait_for_timeout(410)
                     r=medir(p)
