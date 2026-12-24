@@ -1,7 +1,7 @@
 name: Verificar BlinkDeck
 on:
   push:
-    branches: [revision/blinkdeck-rc2]
+    branches: [revision/blinkdeck-rc2, revision/blinkdeck-rc3]
   pull_request:
     branches: [main]
 permissions:
@@ -19,6 +19,23 @@ jobs:
           node-version: 24
       - run: node visor/construir.mjs && git diff --exit-code visor/pagina.html
       - run: node --test pruebas/*.test.mjs
+  instalacion:
+    strategy:
+      fail-fast: false
+      matrix:
+        sistema: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node visor/construir.mjs && git diff --exit-code visor/pagina.html
+      - run: node visor/demo-portatil.mjs
+      - run: node --test pruebas/candidata.test.mjs pruebas/rc2.test.mjs pruebas/arranque.test.mjs
   navegador:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

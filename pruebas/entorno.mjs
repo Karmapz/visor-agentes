@@ -46,22 +46,30 @@ export async function entorno(t, {args=[], preparar, sinClave=false}={}) {
     ...(process.platform==='win32'?{SystemRoot:process.env.SystemRoot}:{}),
   };
   if(sinClave) delete env.VISOR_CLAVE;
-  const hijo=spawn(process.execPath,[servidor,'--sin-grabar','--port',String(puerto),...args],{env,cwd:dir,stdio:'ignore'});
+  const hijo=spawn(process.execPath,[servidor,'--sin-grabar','--port',String(puerto),...args],{env,cwd:dir,stdio:['ignore','pipe','ignore']});
+  let salida=''; hijo.stdout.on('data',x=>salida+=x);
   const conexiones=new Map();
-  const desconectar=pagina=>{conexiones.get(pagina)?.abort();conexiones.delete(pagina);};
+  const desconectar=pagina=>{conexiones.get(pagina)?.control.abort();conexiones.delete(pagina);};
   const terminar=async()=>{
     for(const pagina of conexiones.keys())desconectar(pagina);
     if(hijo.exitCode===null&&hijo.signalCode===null){const salida=once(hijo,'exit');hijo.kill();await salida;}
   };
   // El mismo directorio temporal sigue vacío de datos ajenos durante el cierre.
   t.after(terminar);
-  let pantalla;
-  const solicitar=(ruta,dato,autenticada=true)=>fetch(url+ruta,{
+  let pantalla, base='', cookie={};
+  const solicitar=(ruta,dato,autenticada=true)=>fetch(url+(/^\/(hook|salud)\b/.test(ruta)?'':base)+ruta,{
     method:dato===undefined?'GET':'POST',signal:AbortSignal.timeout(5000),
-    headers:{'content-type':'application/json',...(autenticada?{'x-visor-clave':pantalla}:{})},
+    headers:{...cookie,'content-type':'application/json',...(autenticada?{'x-visor-clave':pantalla}:{})},
     body:dato===undefined?undefined:JSON.stringify(dato),
   });
   await hasta(()=>solicitar('/salud').then(x=>x.json()).catch(()=>null),x=>x?.ok,'arranque');
+  if(!args.includes('--demo')){
+    const enlace=await hasta(()=>salida.match(/Visor en (http:\/\/\S+)/)?.[1],Boolean,'enlace privado');
+    const inicio=await fetch(enlace,{redirect:'manual'});
+    if(inicio.status!==303)throw Error('Falta vinculación');
+    base=inicio.headers.get('location').slice(0,-1);
+    cookie={cookie:inicio.headers.get('set-cookie').split(';')[0]};
+  }
   pantalla=(await (await solicitar('/',undefined,false)).text()).match(/name="visor-clave" content="([^"]+)"/)[1];
   const avisar=(tipo,datos={},sesion='turno')=>solicitar('/hook?k='+clave,{
     session_id:sesion,hook_event_name:tipo,cwd:dir,...datos
@@ -75,11 +83,12 @@ export async function entorno(t, {args=[], preparar, sinClave=false}={}) {
   const presencia=async (visible=true,responder=true,pagina='prueba',privado=false)=>{
     if(!conexiones.has(pagina) && !args.includes('--demo') && !args.includes('--repetir')){
       const control=new AbortController();
-      const r=await fetch(url+'/eventos?pagina='+encodeURIComponent(pagina),{signal:control.signal});
+      const r=await fetch(url+base+'/eventos?pagina='+encodeURIComponent(pagina),{headers:cookie,signal:control.signal});
       if (!r.ok) throw new Error('No hay señal de prueba.');
-      conexiones.set(pagina,control);
+      // Conservar la respuesta SSE mientras la ventana simulada siga abierta.
+      conexiones.set(pagina,{control,respuesta:r});
     }
     return solicitar('/presencia',{pagina,visible,responder,privado});
   };
-  return {dir,puerto,avisar,solicitar,foto,pendiente,presencia,responder,terminar,desconectar};
+  return {dir,puerto,clave,base,avisar,solicitar,foto,pendiente,presencia,responder,terminar,desconectar};
 }

@@ -12,6 +12,7 @@
 // se sostiene hasta que pulses Permitir o Denegar, o hasta que pase la espera; entonces la terminal pregunta como siempre.
 // Los avisos y las respuestas usan credenciales separadas.
 import http from "node:http";
+import { accesoLocal, credencial } from "./acceso.mjs";
 import { proteger, politicaPagina } from "./proteccion.mjs";
 import { publicar } from "./flujo.mjs";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -63,6 +64,8 @@ async function prepararRepeticion() {
   const fuente=path.resolve(arg("repetir"));
   const texto=fs.readFileSync(fuente,"utf8");
   const regs=fuente.endsWith(".blink.ndjson") ? (await import("../proveedores/ndjson.mjs")).importar(texto) : leerLineas(texto);
+  if (!regs.length || regs.length !== texto.split("\n").filter(l=>l.trim()).length && !fuente.endsWith(".blink.ndjson") ||
+      regs.some(r => !Number.isFinite(Date.parse(r.ts)) || !avisoValido(r.payload))) throw Error("Archivo incompleto");
   const uso = tiene("uso") ? JSON.parse(fs.readFileSync(path.resolve(arg("uso")), "utf8")) : null;
   return { regs, uso };
 }
@@ -74,7 +77,7 @@ let ESPERA_PERMISO = Number(arg("espera-permiso", 60)) * 1000;
 if (!Number.isFinite(ESPERA_PERMISO) || ESPERA_PERMISO < 0 || ESPERA_PERMISO > 120000) errorInicio("La espera debe estar entre 0 y 120 segundos.");
 let esperaAjustada = false;
 // No crear una identidad local ni grabaciones si no hemos obtenido el puerto.
-let CLAVE;
+let CLAVE, acceso;
 const CLAVE_PANTALLA = randomBytes(24).toString("hex");
 // Un canal por proyecto: el motor pregunta aquí de qué repositorio es cada carpeta.
 const nuevo = () => REPETIR ? nuevoMotor() : nuevoMotor({ raiz: raizProyecto });
@@ -296,10 +299,16 @@ function soltar(id, decision, cerrada, opcion) {
 }
 
 // ——— Entrada de un aviso ———
+function avisoValido(p) {
+  const id = x => typeof x === "string" && x.length > 0 && x.length <= 512 && !Object.hasOwn(Object.prototype,x);
+  return p && id(p.session_id) && id(p.hook_event_name) &&
+    [p.agent_id,p.tool_use_id].every(x => x == null || id(x)) &&
+    (p.cwd == null || typeof p.cwd === "string");
+}
 function archivoDeHoy() { return path.join(DIR, `eventos-${new Date().toISOString().slice(0, 10)}.jsonl`); }
 function recibir(reg) {
   avisos++;
-  if (GRABAR) { try { fs.appendFileSync(archivoDeHoy(), JSON.stringify(reg) + "\n"); } catch (e) { console.error("no se pudo grabar:", e.message); } }
+  if (GRABAR) { try { fs.appendFileSync(archivoDeHoy(), JSON.stringify(reg) + "\n", { mode:0o600 }); } catch (e) { console.error("no se pudo grabar:", e.message); } }
   const p = reg.payload;
   guardar(reg);
   try { aplicar(E, reg); } catch (e) { console.error("el motor no entendió un aviso:", p?.hook_event_name, e.message); }
@@ -339,8 +348,9 @@ function ponerAlDia() {
 }
 // En Windows se abre como ventana propia, sin pestañas ni barra de direcciones (Edge en modo aplicación, 860×450).
 // Con --pestana, o si no hay Edge, se abre en el navegador de siempre.
+const enlace = () => "http://127.0.0.1:"+PUERTO+(acceso?.entrada || "/");
 function abrirPagina(listo = () => {}) {
-  const u = `http://127.0.0.1:${PUERTO}/`, normal = process.platform === "win32" ? `start "" "${u}"` : process.platform === "darwin" ? `open "${u}"` : `xdg-open "${u}"`;
+  const u = enlace(), normal = process.platform === "win32" ? `start "" "${u}"` : process.platform === "darwin" ? `open "${u}"` : `xdg-open "${u}"`;
   const abrir = (c) => exec(c, (e) => { if (e) console.log("Abre en el navegador: " + u); listo(); });
   if (process.platform !== "win32" || tiene("pestana")) return abrir(normal);
   exec('reg query "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\msedge.exe" /ve', (e) =>
@@ -364,6 +374,11 @@ const ANFITRIONES = new Set([`127.0.0.1:${PUERTO}`, `localhost:${PUERTO}`, `[::1
 const servidor = http.createServer((req, res) => {
   const url = proteger(req, res, ANFITRIONES);
   if (!url) return;
+  const publica = (req.method === "GET" && url.pathname === "/salud") ||
+    (req.method === "POST" && url.pathname === "/hook");
+  if (!DEMO && !publica && !acceso.autorizar(req,res,url)) return;
+  // Una pestaña anterior puede detectar el cambio a demo sin adoptar una señal real.
+  if (DEMO) url.pathname = url.pathname.replace(/^\/panel-[a-f0-9-]{36}\//, "/");
   // Ni siquiera una pestaña antigua en el mismo puerto puede actuar en modo de lectura.
   if (REPETIR && req.method === "POST") {
     res.writeHead(409, { "content-type": "application/json" });
@@ -377,13 +392,13 @@ const servidor = http.createServer((req, res) => {
     req.on("end", () => {
       let payload; try { payload = JSON.parse(cuerpo); } catch {}
       const reg = !demasiado && payload && typeof payload === "object" && !Array.isArray(payload) ? { ts: new Date().toISOString(), via: "http", payload } : null;
-      if (reg && (payload.codex_observado || payload.hook_event_name === "CodexPermissionClosed")) {
+      if (!reg || !avisoValido(payload) || (payload.codex_observado || payload.hook_event_name === "CodexPermissionClosed")) {
         res.writeHead(400); res.end(); return;
       }
       const op = reg && payload.hook_event_name === "PermissionRequest" && tomarLlamada(payload);
       const sostenible = op && ESPERA_PERMISO > 0 && hayQuienMire();
       if (!sostenible) { res.writeHead(200); res.end(); }   // primero se responde; Claude Code no espera al Visor
-      if (!reg) return;
+
       recibir(reg);
       if (sostenible && !sostener(reg, res, op)) { res.writeHead(200); res.end(); }
     });
@@ -479,9 +494,9 @@ const servidor = http.createServer((req, res) => {
   if (req.method === "GET" && url.pathname === "/salud") {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     return res.end(JSON.stringify({
-      servicio: "visor", version: VERSION, ok: true, avisos, sesiones: E.orden.length,
+      instancia: INSTANCIA, servicio: "visor", version: VERSION, ok: true, avisos, sesiones: E.orden.length,
       canales: E.ordenProyectos.length, permisos: permisos.size,
-      modo: MODO, grabando: GRABAR,
+      modo: MODO, grabando: GRABAR, prueba: REPETIR ? undefined : credencial(CLAVE,INSTANCIA,"servidor"),
     }));
   }
   if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/pagina.html")) {
@@ -503,6 +518,11 @@ async function sePuedeReutilizar() {
     });
     if (!r.ok || !r.headers.get("content-type")?.startsWith("application/json")) return false;
     const d = await r.json();
+    if (tiene("abrir")) {
+      const k = leerClave({crear:false});
+      if (!k || !/^[a-f0-9-]{36}$/.test(d?.instancia) || !mismaClave(d.prueba, credencial(k,d.instancia,"servidor"))) return false;
+      acceso = accesoLocal(k,d.instancia);
+    }
     return d?.servicio === "visor" && d.version === VERSION && d.ok === true && d.modo === "en vivo" && d.grabando === false;
   } catch { return false; }
 }
@@ -542,9 +562,10 @@ async function repetir() {
 servidor.listen(PUERTO, "127.0.0.1", () => {
   // Se ejecuta antes de atender la primera solicitud. Una repetición solo
   // utiliza una clave efímera y nunca lee la instalación en vivo.
-  CLAVE = REPETIR ? randomBytes(24).toString("hex") : leerClave();
-  if (GRABAR) fs.mkdirSync(DIR, { recursive: true });
-  console.log(`Visor en http://127.0.0.1:${PUERTO}   (${DEMO ? "demo de solo lectura" : REPETIR ? "repitiendo " + path.basename(arg("repetir")) : (GRABAR ? "en vivo; graba en " + DIR : "en vivo, sin grabar")})`);
+  try { CLAVE = REPETIR ? randomBytes(24).toString("hex") : leerClave(); } catch { errorInicio("No se pudo abrir la clave local. Revisa ~/.visor/clave y sus permisos. Se conserva el original."); }
+  if (!DEMO) acceso = accesoLocal(CLAVE, INSTANCIA);
+  if (GRABAR) fs.mkdirSync(DIR, { recursive: true, mode:0o700 });
+  console.log(`Visor en ${tiene("abrir") && !DEMO ? "puerto "+PUERTO : enlace()}   (${DEMO ? "demo de solo lectura" : REPETIR ? "repitiendo " + path.basename(arg("repetir")) : (GRABAR ? "en vivo; graba en " + DIR : "en vivo, sin grabar")})`);
   if (REPETIR) repetir().catch((e) => console.error("no se pudo repetir:", e.message));
   if (tiene("actualizar-conexiones")) ponerAlDia();
   const c = listaCanales(); if (!REPETIR && !c.todas && !c.carpetas.some((x) => x.conectada)) console.log("Aún no hay nada conectado: en la página, MENÚ › CANALES › CONECTAR TODO.");

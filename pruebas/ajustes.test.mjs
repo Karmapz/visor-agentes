@@ -99,7 +99,7 @@ test('Una acción no reconocida o con doble ámbito no conecta ni crea archivos'
 });
 test('Reproducir es solo observar. No edita canales y no retiene permisos',async t=>{
   const f=path.join(temporal(t),'demo.jsonl');
-  fs.writeFileSync(f,'');
+  fs.writeFileSync(f,JSON.stringify({ts:new Date().toISOString(),payload:{session_id:'prueba',hook_event_name:'SessionStart'}}));
   const e=await entorno(t,{args:['--repetir',f]});
   assert.equal((await e.solicitar('/canales',{todas:true,accion:'conectar'})).status,409);
   assert.equal(fs.existsSync(path.join(e.dir,'.claude','settings.json')),false);
@@ -120,12 +120,12 @@ test('Una instalación sin archivo local vuelve a quedar sin él al retirar',t=>
 
 test('Una repetición sin instalación no crea clave, no adopta proyectos ni acepta eventos externos',async t=>{
   const f=path.join(temporal(t),'demostracion.jsonl');
-  fs.writeFileSync(f,'');
+  fs.writeFileSync(f,JSON.stringify({ts:new Date().toISOString(),payload:{session_id:'prueba',hook_event_name:'SessionStart'}}));
   const e=await entorno(t,{args:['--repetir',f],sinClave:true});
   assert.deepEqual(fs.readdirSync(e.dir),[]);
   assert.deepEqual(await (await e.solicitar('/canales')).json(),{todas:false,carpetas:[]});
   await e.avisar('SessionStart',{source:'startup'});
-  assert.equal((await e.foto()).sesiones.length,0);
+  assert.ok(!(await e.foto()).sesiones.some(s=>s.id==='turno'));
 });
 
 test('Abrir el programa desde otra copia no cambia conexiones existentes sin solicitarlo',async t=>{

@@ -20,7 +20,7 @@ for(const decision of ["allow","deny"])test("Privado · "+decision+" conserva la
   const salida=e.avisar("PermissionRequest",op);
   const {pid,operacion}=await e.pendiente("r");
   assert.equal(operacion,"Lectura");
-  const {stdout}=await promisify(execFile)(process.execPath,[fileURLToPath(new URL("../visor/revisar.mjs",import.meta.url)),String(e.puerto)]);
+  const {stdout}=await promisify(execFile)(process.execPath,[fileURLToPath(new URL("../visor/revisar.mjs",import.meta.url)),String(e.puerto)],{env:{...process.env,VISOR_CLAVE:e.clave}});
   assert.ok(stdout.includes(pid.slice(0,6).toUpperCase())&&stdout.includes("test.txt"));
   assert.equal(await e.responder(pid,decision),200);
   assert.equal(JSON.parse(await salida).hookSpecificOutput.decision.behavior,decision);

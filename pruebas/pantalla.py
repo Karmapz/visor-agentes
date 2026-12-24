@@ -36,15 +36,18 @@ def prueba(navegador, *argumentos, proyecto=None, espera_hook=6, preparar=None, 
         proceso=None
         def detener():
             if proceso and proceso.poll() is None:
-                proceso.terminate();proceso.wait(timeout=5)
+                proceso.terminate();proceso.wait(timeout=5);proceso.stdout.close()
         def iniciar(*opciones):
             nonlocal proceso
             proceso=subprocess.Popen([shutil.which("node"),str(SERVER),'--port',str(puerto),'--sin-grabar',*opciones],
-                cwd=casa,env=env,stdout=subprocess.DEVNULL)
+                cwd=casa,env=env,stdout=subprocess.PIPE,text=True)
             for _ in range(150):
                 try:
                     with HTTP.open(url+'/salud',timeout=1) as r:
-                        if json.load(r)['ok']:return
+                        if json.load(r)['ok']:
+                            entrada=proceso.stdout.readline().split()[2]
+                            assert entrada.startswith(url+'/')
+                            return entrada
                 except OSError:time.sleep(.02)
             raise AssertionError('No arrancó el servidor local')
         if control is not None:control.update(detener=detener,iniciar=iniciar)
@@ -65,11 +68,11 @@ def prueba(navegador, *argumentos, proyecto=None, espera_hook=6, preparar=None, 
             req=urllib.request.Request(url+'/hook?k='+clave,data=json.dumps(cuerpo).encode())
             with HTTP.open(req,timeout=espera_hook) as r:return r.read()
         try:
-            iniciar(*argumentos)
+            entrada=iniciar(*argumentos)
             if '--demo' in argumentos or '--repetir' in argumentos:
-                p.goto(url)
+                p.goto(entrada)
             else:
-                with p.expect_response(lambda r:r.url.endswith('/presencia')):p.goto(url)
+                with p.expect_response(lambda r:r.url.endswith('/presencia')):p.goto(entrada)
                 evento("SessionStart",source="startup")
                 evento("UserPromptSubmit",prompt="Elegir una etiqueta")
             expect(p.locator('.brand')).to_have_text("BLINKDECK")

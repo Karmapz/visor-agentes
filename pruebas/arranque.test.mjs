@@ -79,7 +79,7 @@ test('Demo: seis agentes sintéticos, cero conexiones o efectos fuera de memoria
   assert.equal(salud.modo,'demo');
   const pagina=await (await e.solicitar('/',undefined,false)).text();
   assert.equal(salud.version,VERSION);
-  assert.equal(ROTULO,'0.50 RC.2');
+  assert.equal(ROTULO,'0.50 RC.3');
   assert.ok(pagina.includes('<meta name="application-version" content="'+salud.version+'">'));
   assert.ok(pagina.includes('<span>'+ROTULO+'</span>'));
   assert.match(pagina,/github.com\/Karmapz\/visor-agentes/);
