@@ -36,7 +36,7 @@ MEDIR = """()=>{
     requestAnimationFrame(medir);
   }
   medir();
-  window.terminarMuestra=()=>{activo=false;return {cuadros,errores:errores.slice(0,3),destinos:botones.size}};
+  window.terminarMuestra=()=>{activo=false;return {cuadros,errores:errores.slice(0,3),destinos:botones.size,rectangulos:[...botones].slice(0,4)}};
 }"""
 
 def medir(p, nombre, accion, con_permiso=True):

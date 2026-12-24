@@ -17,7 +17,9 @@ def esperar_estado(p,expresion,arg=None):
         if p.evaluate(expresion,arg):
             return
         p.wait_for_timeout(35)
-    raise AssertionError("No se observó el estado " + expresion)
+    detalle=p.evaluate("""()=>{const el=document.getElementById("stage");
+      return [innerWidth,innerHeight,el.clientWidth,el.clientHeight,el.className];}""")
+    raise AssertionError((expresion,arg,detalle))
 
 SERVER=Path('visor/servidor.mjs').resolve()
 HTTP=urllib.request.build_opener(urllib.request.ProxyHandler({}))

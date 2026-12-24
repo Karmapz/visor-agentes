@@ -73,3 +73,5 @@
  .need .acts:has(.si):has(.nega) button{font-size:11px;letter-spacing:.025em}
  .need:has(.acts .si):has(.acts .nega) .q{font-size:12px;letter-spacing:-.03em}
 }
+/* Reservar siete columnas en una ventana de 860 px sin bajar la tipografía. */
+.stage.minima:not(.horizontal)>.m.d3{width:70px;column-gap:3px;padding-inline:2px}
