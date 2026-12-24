@@ -4,7 +4,7 @@ Solo eventos de la demo en HOME efímero. No se usan cuentas ni herramientas rea
 import json, os
 from playwright.sync_api import expect, sync_playwright
 from mapa import preparar
-from pantalla import prueba
+from pantalla import esperar_estado, prueba
 
 TONOS=('#f1bd7a','#f2a48a','#c9b6f2','#efe6d2','#000000','#ffffff','#0000ff','#660033',
        '#004b24','#777777','#120623','#ff0000','#00ff00','#00040a','#5961a3','#8080ff')
@@ -26,10 +26,10 @@ def movimiento(br):
         expect(p.locator('#stage>.m:not(.new)')).to_have_count(1)
         movilidad(p,True)
         p.emulate_media(reduced_motion='no-preference')
-        p.wait_for_function('!reduce')
+        esperar_estado(p,'!reduce')
         movilidad(p,False)
         p.emulate_media(reduced_motion='reduce')
-        p.wait_for_function('reduce')
+        esperar_estado(p,'reduce')
         movilidad(p,True)
         p.locator('#menu').click()
         p.locator('#mov [data-v=menos]').click()
@@ -125,7 +125,7 @@ def superficie(p,selector,n):
 def objetivo_fijo(p):
     # Mientras la petición se pinta o se recupera de la pausa no se desplaza el blanco.
     p.emulate_media(reduced_motion='no-preference')
-    p.wait_for_function('!reduce')
+    esperar_estado(p,'!reduce')
     # Una pausa real entrega el permiso a la terminal. Medimos el repintado.
     muestras=p.evaluate("""async()=>{
       paintNeeds();

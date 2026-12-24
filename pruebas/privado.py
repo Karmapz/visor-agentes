@@ -2,7 +2,7 @@
 import json, tempfile, unittest
 from pathlib import Path
 from playwright.sync_api import expect
-from pantalla import Navegador, prueba
+from pantalla import esperar_estado, Navegador, prueba
 
 def sin_datos(p):
     # Incluye texto oculto, tooltips, etiquetas accesibles y contenido del título.
@@ -153,7 +153,7 @@ class Compartir(Navegador):
             expect(p.locator('#stage .plate')).to_have_text('Elegir una etiqueta')
             sin_mensajes(p)
             evento('Stop',last_assistant_message='MARCADORANTES',background_tasks=[])
-            p.wait_for_function('registro.length===1')
+            esperar_estado(p,'registro.length===1')
             p.locator('#priv').click()
             evento('UserPromptSubmit',prompt='Otro')
             evento('Notification',notification_type='permission_prompt',message='MARCADORDESPUES')

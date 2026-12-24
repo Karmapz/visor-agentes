@@ -116,7 +116,7 @@ function hilos(s) {
     if (m.kh !== kh) {
       m.kh = kh; const r = a.hl.querySelector(".hr");
       a.hl.querySelector(".ha").innerHTML = h ? ico(ST[a.st].i || "caret") + `<span>${esc(h.herr)}(${esc(linea(h.texto, 90))})</span>` : "";
-      r.textContent = h && h.resultado && h.estado !== "run" ? "⎿ " + linea(h.resultado, 90) : ""; r.className = "hr " + (h && h.estado === "err" ? "err" : h && h.estado === "ok" ? "ok" : "");
+      r.textContent = h && h.resultado && h.estado !== "run" ? linea(h.resultado, 90) : ""; r.className = "hr " + (h && h.estado === "err" ? "err" : h && h.estado === "ok" ? "ok" : "");
     }
     if (m.ku !== ku) { m.ku = ku; a.hl.querySelector(".hs").innerHTML = !u ? "" : u.tipo === "tu" ? `<span class="prompt">${esc(linea(u.texto, 160))}</span>` : `<span class="answer">${esc(linea(u.texto, 160))}</span>`; }
     memo.set(a, m);

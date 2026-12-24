@@ -10,6 +10,15 @@ from contextlib import contextmanager
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
+def esperar_estado(p,expresion,arg=None):
+    # Playwright evalúa wait_for_function mediante eval, incompatible con la CSP.
+    limite=time.monotonic()+4
+    while time.monotonic()<limite:
+        if p.evaluate(expresion,arg):
+            return
+        p.wait_for_timeout(35)
+    raise AssertionError("No se observó el estado " + expresion)
+
 SERVER=Path('visor/servidor.mjs').resolve()
 HTTP=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -165,7 +174,7 @@ class Escenarios(Navegador):
             self.assertTrue(solicitud)
             for ancho,alto,modo in [(1366,768,False),(760,410,True),(860,450,False)]:
                 p.set_viewport_size({'width':ancho,'height':alto})
-                p.wait_for_function("l=>document.getElementById('stage').classList.contains('lista')===l",arg=modo)
+                esperar_estado(p,"l=>document.getElementById('stage').classList.contains('lista')===l",arg=modo)
                 expect(boton).to_be_focused()
                 self.assertEqual(solicitud,boton.evaluate('b=>b.peticion'))
                 self.assertTrue(nodo.evaluate("a=>a.isConnected && a.querySelector('.plate').textContent.endsWith('29')"))

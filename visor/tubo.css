@@ -56,3 +56,13 @@
 }
 @media(max-width:420px){.osd-h .onda{display:none}}
 @media(prefers-reduced-motion:reduce){.osd-h .onda path{animation:none}}
+/* Dar espacio a los ojos y las etiquetas cuando el mapa dispone de sitio. */
+.stage.amplia>.m.lead{width:178px;--fw:72px;padding:25px 14px 13px}
+.stage.amplia>.m.d1{width:190px;--fw:52px}
+.stage.amplia>.m.d2{width:165px;--fw:44px}
+.stage.amplia>.m.d3{width:110px;--fw:40px}
+.stage.amplia>.m.lead .plate{font-size:19px}
+.stage.amplia>.m.d1 .plate,.stage.amplia>.m.d2 .plate{font-size:16px}
+.stage.amplia>.m.d3 .plate{font-size:14px}
+.stage.amplia>.m .meta{font-size:12px}
+.hilo .hr:not(:empty){border-left:1px solid currentColor;padding-left:7px;margin-left:3px}

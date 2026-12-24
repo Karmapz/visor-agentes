@@ -44,7 +44,7 @@ export function simular(N = 5) {
 
   // Segunda y tercera ola: algunos lanzan hijos, y uno de ellos un nieto
   const hijos = [];
-  for (let i = 0; i < ola.length && resto > 0; i++) if (i % 2 === 1) { const h = lanza(ola[i], "Ayuda: " + nombres[(i + 6) % nombres.length].toLowerCase()); hijos.push([ola[i], h]); resto--; espera(.3); }
+  for (let i = 0; i < ola.length && resto > 0; i++) if (i % 2 === 1) { const h = lanza(ola[i], nombres[(i + 6) % nombres.length]); hijos.push([ola[i], h]); resto--; espera(.3); }
   if (resto > 0 && hijos.length) { const [, h] = hijos[0]; const nieto = lanza(h, "Zonas horarias", "Explore", "claude-haiku-5-5"); resto--; hijos.push([h, nieto]); }
   while (resto > 0 && ola[0]) { const h = lanza(ola[0], "Revisión extra " + resto); hijos.push([ola[0], h]); resto--; espera(.2); }
 
