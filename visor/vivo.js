@@ -593,7 +593,7 @@ function conectar() {
       if (!osd.hidden) cargarCarpetas();
     }
   };
-  es.onerror = () => perderSenal();
+  es.onerror = () => es.readyState === EventSource.CLOSED ? perderSenal("ABRE EL VISOR DE NUEVO") : perderSenal();
   window.addEventListener("pagehide", () => { es.close(); perderSenal(); }, { once: true });
 }
 window.addEventListener("pageshow", e => { if (e.persisted) conectar(); });

@@ -65,4 +65,19 @@ class Conexion(Navegador):
             expect(p.locator('#stage .plate').first).to_be_visible(timeout=3500)
             self.assertEqual(escritos,[])
 
+    def test_reinicio_en_vivo_exige_vincular_de_nuevo(self):
+        ctl={}
+        with prueba(self.br,control=ctl) as (p,evento,pool):
+            expect(p.locator('#stage .plate')).to_have_text('Elegir una etiqueta')
+            self.assertNotIn('/abrir/',p.url)
+            ctl['detener']()
+            expect(p.locator('#srv')).to_contain_text('SIN CONEXIÓN')
+            nueva=ctl['iniciar']()
+            evento("SessionStart",source="startup")
+            evento("UserPromptSubmit",prompt="Sesión nueva")
+            expect(p.locator('#snow p')).to_contain_text('ABRE EL VISOR',timeout=5500)
+            expect(p.locator('body')).not_to_contain_text('Sesión nueva')
+            p.goto(nueva)
+            expect(p.locator('#stage .plate')).to_have_text('Sesión nueva')
+
 if __name__=='__main__':unittest.main(verbosity=2)

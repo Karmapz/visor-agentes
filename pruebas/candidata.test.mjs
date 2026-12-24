@@ -79,3 +79,21 @@ test('Repetición vacía o dañada informa el problema antes de escuchar',async 
     assert.deepEqual(readdirSync(dir),['datos.jsonl']);
   }
 });
+
+test('El puente de inicio y cierre funciona en el puerto de la instalación',async t=>{
+  const e=await entorno(t,{sinClave:true});
+  const script=fileURLToPath(new URL('../grabadora/enviar.mjs',import.meta.url));
+  const env={HOME:e.dir,USERPROFILE:e.dir,VISOR_PORT:String(e.puerto),
+    ...(process.platform==='win32'?{SystemRoot:process.env.SystemRoot}:{})};
+  const enviar=nombre=>{
+    const r=spawnSync(process.execPath,[script],{env,cwd:e.dir,timeout:5000,encoding:'utf8',
+      input:JSON.stringify({session_id:'ejemplo',cwd:e.dir,hook_event_name:nombre})});
+    assert.equal(r.status,0);assert.equal(r.stdout+r.stderr,'');
+  };
+  enviar('SessionStart');
+  assert.equal((await e.foto()).sesiones[0].cerrada,false);
+  enviar('SessionEnd');
+  assert.equal((await e.foto()).sesiones[0].cerrada,true);
+  await e.terminar();
+  enviar('SessionStart');
+});
