@@ -61,7 +61,7 @@ def prueba(navegador, *argumentos, proyecto=None, espera_hook=6, preparar=None, 
                 with p.expect_response(lambda r:r.url.endswith('/presencia')):p.goto(url)
                 evento("SessionStart",source="startup")
                 evento("UserPromptSubmit",prompt="Elegir una etiqueta")
-            expect(p.locator('.brand')).to_have_text("VISOR")
+            expect(p.locator('.brand')).to_have_text("BLINKDECK")
             yield p,evento,pool
             assert not errores and not ajenos,(errores,ajenos)
             assert not list(Path(casa).rglob('*.jsonl'))
