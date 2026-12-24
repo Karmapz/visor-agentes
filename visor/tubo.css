@@ -66,3 +66,10 @@
 .stage.amplia>.m.d3 .plate{font-size:14px}
 .stage.amplia>.m .meta{font-size:12px}
 .hilo .hr:not(:empty){border-left:1px solid currentColor;padding-left:7px;margin-left:3px}
+/* Objetivos del mismo tamaño al cubrir o descubrir una operación. */
+.need:has(.acts .si):has(.acts .nega) .q{min-height:56px;align-items:flex-start}
+.need .acts:has(.si):has(.nega) button{flex:1 1 0;min-width:0;padding-inline:3px}
+@media(min-width:641px) and (max-width:970px){
+ .need .acts:has(.si):has(.nega) button{font-size:11px;letter-spacing:.025em}
+ .need:has(.acts .si):has(.acts .nega) .q{font-size:12px;letter-spacing:-.03em}
+}

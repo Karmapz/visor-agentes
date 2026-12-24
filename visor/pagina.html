@@ -779,6 +779,13 @@ svg.i{width:12px;height:12px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .stage.amplia>.m.d3 .plate{font-size:14px}
 .stage.amplia>.m .meta{font-size:12px}
 .hilo .hr:not(:empty){border-left:1px solid currentColor;padding-left:7px;margin-left:3px}
+/* Objetivos del mismo tamaño al cubrir o descubrir una operación. */
+.need:has(.acts .si):has(.acts .nega) .q{min-height:56px;align-items:flex-start}
+.need .acts:has(.si):has(.nega) button{flex:1 1 0;min-width:0;padding-inline:3px}
+@media(min-width:641px) and (max-width:970px){
+ .need .acts:has(.si):has(.nega) button{font-size:11px;letter-spacing:.025em}
+ .need:has(.acts .si):has(.acts .nega) .q{font-size:12px;letter-spacing:-.03em}
+}
 </style>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><pattern id="lineas" width="52" height="3" patternUnits="userSpaceOnUse"><rect width="52" height="2.1" fill="#fff"/><rect y="2.1" width="52" height=".9" fill="#fff" fill-opacity=".35"/></pattern><mask id="rejilla" maskUnits="userSpaceOnUse" x="-10" y="-10" width="72" height="72"><rect x="-10" y="-10" width="72" height="72" fill="url(#lineas)"/></mask></defs></svg>
@@ -1521,7 +1528,7 @@ function paintNeeds(){
     privado?avisoPrivado:botonesDe(n,i))
     :`<span class="est ${n.estado}" role="status">${ico(e[0])}${resultado}</span>`;
   return `<div class="need ${n.estado!=="pend"?"cerrando":""}" role="group" aria-label="${g.name}"><button type="button" class="k" data-id="${n.id}">${caraFija(g,n.st)}<span>${g.name}</span>${n.canal?`<em class="cn" data-tip="Otro canal|Este agente es de otro proyecto. Puedes responderle desde aquí sin cambiar de canal.">${n.canal}</em>`:""}<time data-n="${i}"></time></button>`+
-  `<span class="q" tabindex="-1">${ico(ST[n.st].i)}<span>${privado?"Solicitud oculta"+(n.pid&&n.st==="perm"?" · "+(n.operacion||"Permiso")+" #"+n.pid.slice(0,6).toUpperCase():""):n.text}</span></span><span class="acts">${acts}</span></div>`;}).join("")+
+  `<span class="q" tabindex="-1">${ico(ST[n.st].i)}<span>${privado?"Solicitud oculta"+(n.pid&&n.st==="perm"?"\n"+(n.operacion||"Permiso")+" #"+n.pid.slice(0,6).toUpperCase():""):n.text}</span></span><span class="acts">${acts}</span></div>`;}).join("")+
   choques.map((c,i)=>c.visto
     ?`<div class="need choque visto" role="group" aria-label="Posible interferencia"><span class="k">${caraFija(A[c.a])}<span>Mismo archivo</span></span><span class="q">${ico("edit")}<span>${c.file}</span></span><span class="acts"><button type="button" class="op" data-cr="${i}">Resuelto</button></span></div>`
     :`<div class="need choque" role="group" aria-label="Posible interferencia" data-tip="Posible interferencia|Dos sesiones distintas tocaron el mismo archivo, en la misma carpeta, con poco tiempo de diferencia. No prueba que se hayan pisado: merece una revisión."><span class="k">${caraFija(A[c.a])}${caraFija(A[c.b])}<span>Mismo archivo</span></span>`+

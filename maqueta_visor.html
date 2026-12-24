@@ -1449,7 +1449,7 @@ function paintNeeds(){
     privado?avisoPrivado:botonesDe(n,i))
     :`<span class="est ${n.estado}" role="status">${ico(e[0])}${resultado}</span>`;
   return `<div class="need ${n.estado!=="pend"?"cerrando":""}" role="group" aria-label="${g.name}"><button type="button" class="k" data-id="${n.id}">${caraFija(g,n.st)}<span>${g.name}</span>${n.canal?`<em class="cn" data-tip="Otro canal|Este agente es de otro proyecto. Puedes responderle desde aquí sin cambiar de canal.">${n.canal}</em>`:""}<time data-n="${i}"></time></button>`+
-  `<span class="q" tabindex="-1">${ico(ST[n.st].i)}<span>${privado?"Solicitud oculta"+(n.pid&&n.st==="perm"?" · "+(n.operacion||"Permiso")+" #"+n.pid.slice(0,6).toUpperCase():""):n.text}</span></span><span class="acts">${acts}</span></div>`;}).join("")+
+  `<span class="q" tabindex="-1">${ico(ST[n.st].i)}<span>${privado?"Solicitud oculta"+(n.pid&&n.st==="perm"?"\n"+(n.operacion||"Permiso")+" #"+n.pid.slice(0,6).toUpperCase():""):n.text}</span></span><span class="acts">${acts}</span></div>`;}).join("")+
   choques.map((c,i)=>c.visto
     ?`<div class="need choque visto" role="group" aria-label="Posible interferencia"><span class="k">${caraFija(A[c.a])}<span>Mismo archivo</span></span><span class="q">${ico("edit")}<span>${c.file}</span></span><span class="acts"><button type="button" class="op" data-cr="${i}">Resuelto</button></span></div>`
     :`<div class="need choque" role="group" aria-label="Posible interferencia" data-tip="Posible interferencia|Dos sesiones distintas tocaron el mismo archivo, en la misma carpeta, con poco tiempo de diferencia. No prueba que se hayan pisado: merece una revisión."><span class="k">${caraFija(A[c.a])}${caraFija(A[c.b])}<span>Mismo archivo</span></span>`+
